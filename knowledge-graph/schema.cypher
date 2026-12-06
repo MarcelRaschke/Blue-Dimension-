@@ -1,0 +1,2 @@
+CREATE CONSTRAINT lora_evidence_id IF NOT EXISTS FOR (e:LoRaEvidence) REQUIRE e.id IS UNIQUE;
+CREATE CONSTRAINT lora_source_url IF NOT EXISTS FOR (s:LoRaSource) REQUIRE s.url IS UNIQUE;
