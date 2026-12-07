@@ -1,0 +1,16 @@
+name: LoRa evidence validation
+on:
+  push:
+    branches: ["feat/lora-evidence-v1"]
+    paths: ["evidence/lora/**", "tools/lora/**", "tests/evidence/**", ".github/workflows/evidence-validation.yml"]
+  pull_request:
+    paths: ["evidence/lora/**", "tools/lora/**", "tests/evidence/**", "knowledge-graph/**", ".github/workflows/evidence-validation.yml"]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: python3 tools/lora/validate.py
+      - run: python3 -m unittest discover -s tests/evidence -v
