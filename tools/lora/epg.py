@@ -1,7 +1,7 @@
 """Normalize an explicitly supplied XMLTV export; never infer a broadcast."""
 import argparse, json, re
 from datetime import datetime, timezone
-import xml.etree.ElementTree as ET
+import defusedxml.ElementTree as ET
 
 def timestamp(value):
     return datetime.strptime(value, "%Y%m%d%H%M%S %z").astimezone(timezone.utc)
