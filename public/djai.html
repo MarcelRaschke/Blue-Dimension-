@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>DJ AI · DJ Jesse Jay</title>
+    <meta name="description" content="DJ AI: KI-generierte Set-Beschreibungen und Ask-the-Archive-Chatbot von DJ Jesse Jay – läuft komplett offline im Browser.">
+    <link rel="stylesheet" href="assets/site.css">
+    <link rel="icon" href="favicon.ico" sizes="any">
+    <link rel="icon" type="image/png" sizes="32x32" href="assets/img/favicon-32.png">
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="DJ AI · DJ Jesse Jay">
+    <meta property="og:image" content="https://djjessejay.ch/assets/img/neon-plate.webp">
+    <meta name="twitter:card" content="summary_large_image">
+</head>
+<body hx-boost="true">
+<header class="site-header">
+    <a class="brand" href="index.html"><img src="assets/img/logo-badge.webp" width="256" height="256" alt="" class="brand-logo" loading="eager" decoding="async"><span>DJ Jesse Jay</span></a>
+    <nav class="site-nav" aria-label="Hauptnavigation">
+                    <a href="index.html">Start</a>
+                    <a href="biography.html">Biografie</a>
+                    <a href="news.html">News</a>
+                    <a href="events.html">Events</a>
+                    <a href="music.html">Musik</a>
+                    <a href="gallery.html">Galerie</a>
+                    <a href="links.html">Links</a>
+                    <a href="gbook.html">Gästebuch</a>
+                    <a href="pixel2voxel.html">Pixel2Voxel</a>
+                    <a href="archive.html">Archiv</a>
+                    <a href="djai.html" aria-current="page">DJ AI</a>
+                    <a href="booking.html">Booking</a>
+                    <a href="epk.html">EPK</a>
+            </nav>
+</header>
+<main class="site-main">
+    <h1>DJ AI</h1>
+    <p class="muted">Zwei KI-Werkzeuge für Booking, Presse und Hörer:innen – beide laufen <strong>komplett offline im Browser</strong>, ohne API-Keys.</p>
+
+    <section class="card" aria-labelledby="djai-gen-h">
+        <h2 id="djai-gen-h">🎧 Set-Generator</h2>
+        <p>Erzeugt dramaturgische Set-Beschreibungen mit Timing-Plan – nach der Longform-Logik von Jesse Jay.</p>
+        <form id="djai-form" class="djai-form">
+            <label>Set-Titel
+                <input type="text" id="set-title" placeholder="z. B. Blue Dimension · Nachtflug">
+            </label>
+            <label>Stil
+                <select id="set-style">
+                    <option value="hybrid" selected>Progressive / Techno / Electro</option>
+                    <option value="progressive">Progressive House</option>
+                    <option value="techno">Techno</option>
+                    <option value="electro">Electro</option>
+                </select>
+            </label>
+            <label>Energie-Verlauf
+                <select id="set-energy">
+                    <option value="build" selected>Lang ansteigend</option>
+                    <option value="wave">Wellenförmig</option>
+                    <option value="peak">Peak-time</option>
+                </select>
+            </label>
+            <label>Dauer
+                <select id="set-duration">
+                    <option value="1">1h</option>
+                    <option value="2" selected>2h</option>
+                    <option value="3">3h</option>
+                    <option value="4">4h</option>
+                    <option value="6">6h (All Night Long)</option>
+                </select>
+            </label>
+            <label>Location / Anlass
+                <input type="text" id="set-venue" placeholder="z. B. Club X, Zürich">
+            </label>
+            <button type="submit" class="btn">Set-Beschreibung generieren</button>
+        </form>
+        <pre id="djai-output" class="djai-output" hidden></pre>
+        <button type="button" id="djai-copy" class="btn btn-ghost" hidden>Beschreibung kopieren</button>
+    </section>
+
+    <section class="card" aria-labelledby="djai-chat-h">
+        <h2 id="djai-chat-h">💬 Ask the Archive</h2>
+        <p>Ein Chatbot, der die Archiv- und Biografie-Daten kennt. Fragen wie „Was ist Blue Dimension?“, „Welche Folgen gibt es aus 2003?“ oder „Wie buche ich Jesse Jay?“</p>
+        <div id="chat-log" class="chat-log" role="log" aria-live="polite"></div>
+        <form id="chat-form" class="chat-form">
+            <label class="visually-hidden" for="chat-input">Frage an die DJ AI</label>
+            <input type="text" id="chat-input" placeholder="Frage stellen …" autocomplete="off">
+            <button type="submit" class="btn">Fragen</button>
+        </form>
+        <p class="muted">Vorschläge: <button type="button" class="chat-chip">Was ist Blue Dimension?</button> <button type="button" class="chat-chip">Welche Folgen gibt es aus 2003?</button> <button type="button" class="chat-chip">Wie läuft das Booking?</button></p>
+    </section>
+
+    <p class="muted">Datenschutz: Alle Berechnungen passieren lokal in deinem Browser. Es werden keine Daten an externe KI-Dienste gesendet. – Auch interessant: <a href="ai-track-analyse.html">AI Track Analyse</a>.</p>
+</main>
+<footer class="site-footer"><div class="footer-inner">
+    <p>© 1997–2026 DJ Jesse Jay · Zürich · <a href="booking.html">Booking</a> · <a href="epk.html">EPK</a></p>
+</div></footer>
+<script src="assets/js/djai.js" defer></script>
+</body>
+</html>

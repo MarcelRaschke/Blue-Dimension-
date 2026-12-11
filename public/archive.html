@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Archiv · DJ Jesse Jay</title>
+    <meta name="description" content="Blue Dimension &amp; Radio LoRa Archiv: Sendungen und Folgen seit 1997, mit Jahres- und Format-Filter, Timeline und Audio-Player.">
+    <link rel="stylesheet" href="assets/site.css">
+    <link rel="icon" href="favicon.ico" sizes="any">
+    <link rel="icon" type="image/png" sizes="32x32" href="assets/img/favicon-32.png">
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="Archiv · DJ Jesse Jay">
+    <meta property="og:image" content="https://djjessejay.ch/assets/img/neon-plate.webp">
+    <meta name="twitter:card" content="summary_large_image">
+</head>
+<body hx-boost="true">
+<header class="site-header">
+    <a class="brand" href="index.html"><img src="assets/img/logo-badge.webp" width="256" height="256" alt="" class="brand-logo" loading="eager" decoding="async"><span>DJ Jesse Jay</span></a>
+    <nav class="site-nav" aria-label="Hauptnavigation">
+                    <a href="index.html">Start</a>
+                    <a href="biography.html">Biografie</a>
+                    <a href="news.html">News</a>
+                    <a href="events.html">Events</a>
+                    <a href="music.html">Musik</a>
+                    <a href="gallery.html">Galerie</a>
+                    <a href="links.html">Links</a>
+                    <a href="gbook.html">Gästebuch</a>
+                    <a href="pixel2voxel.html">Pixel2Voxel</a>
+                    <a href="archive.html" aria-current="page">Archiv</a>
+                    <a href="djai.html">DJ AI</a>
+                    <a href="booking.html">Booking</a>
+                    <a href="epk.html">EPK</a>
+            </nav>
+</header>
+<main class="site-main">
+    <h1>Blue Dimension Archiv</h1>
+    <p class="muted">Sendungen und Folgen von <strong>Blue Dimension</strong> auf <a href="https://www.lora.ch" rel="noopener noreferrer">Radio LoRa</a> – durchsuchbar nach Jahr und Format, mit Audio-Player.</p>
+
+    <section class="card" aria-label="Filter">
+        <div class="arch-filters">
+            <label>Jahr
+                <select id="filter-year">
+                    <option value="all">Alle Jahre</option>
+                </select>
+            </label>
+            <label>Format
+                <select id="filter-format">
+                    <option value="all">Alle Formate</option>
+                </select>
+            </label>
+            <label>Suche
+                <input type="search" id="filter-search" placeholder="Stil, Datum …">
+            </label>
+            <button type="button" id="filter-reset" class="btn btn-ghost">Zurücksetzen</button>
+            <span class="arch-count" id="arch-count" role="status" aria-live="polite"></span>
+        </div>
+    </section>
+
+    <section class="card" id="player-stage" hidden aria-label="Audio-Player">
+        <h2>Jetzt im Player</h2>
+        <p id="player-title" class="arch-player-title"></p>
+        <div id="player-holder"></div>
+        <p id="player-note" class="muted" hidden></p>
+    </section>
+
+    <section aria-label="Archiv-Einträge">
+        <div id="arch-list" class="arch-list"></div>
+    </section>
+
+    <h2 id="timeline">Timeline seit 1997</h2>
+    <ol class="timeline">
+        <li><strong>1997</strong> – Erste Gigs in Zürich. Beginn der elektronischen Dramaturgie: Progressive House, Techno, Electro.</li>
+        <li><strong>Ende 1990er / Anfang 2000er</strong> – Zürcher Referenzräume: <em>Aera, Labyrinth, SpiderGalaxy, Take A Dance, Hermetschloo, Dachkantine</em>.</li>
+        <li><strong>2003</strong> – Erste dokumentierte Radio-LoRa-Sendungen im Archiv: „josefs ruhe special“, „groovy deep'n'progress“, „Local Progressive“.</li>
+        <li><strong>2004</strong> – Dichte Sendefolge: progressive-goa, Progressive-Tech House, monatliche Auftritte.</li>
+        <li><strong>2010</strong> – „5min hiphop / 355min electro space“ und „elektronisch“: 6-Stunden-Longform-Sendungen.</li>
+        <li><strong>2014</strong> – „Galaxy Space Night“ auf Radio LoRa, aktuelle Sendungen erscheinen auf SoundCloud.</li>
+        <li><strong>Heute</strong> – <em>Blue Dimension</em> als laufendes Langformat: Do 00:00–06:00, Radio LoRa 97.5, Zürich.</li>
+    </ol>
+
+    <p class="muted">Hinweis: Die RealMedia-Streams aus 2003–2010 sind historische Archiv-Links. Aktuelle Folgen findest du auf der <a href="music.html">Musik-Seite</a> und auf <a href="https://soundcloud.com/jessejay" rel="noopener noreferrer">SoundCloud</a>.</p>
+</main>
+<footer class="site-footer"><div class="footer-inner">
+    <p>© 1997–2026 DJ Jesse Jay · Zürich · <a href="booking.html">Booking</a> · <a href="epk.html">EPK</a></p>
+</div></footer>
+<script src="assets/js/archive-data.js" defer></script>
+<script src="assets/js/archive.js" defer></script>
+</body>
+</html>

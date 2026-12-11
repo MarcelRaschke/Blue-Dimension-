@@ -15,6 +15,10 @@ const NAV_ITEMS = [
     'links.html' => 'Links',
     'gbook.html' => 'Gästebuch',
     'pixel2voxel.html' => 'Pixel2Voxel',
+    'archive.html' => 'Archiv',
+    'djai.html' => 'DJ AI',
+    'booking.html' => 'Booking',
+    'epk.html' => 'EPK',
 ];
 
 /**
