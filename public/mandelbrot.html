@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mandelbrot · Tiefenzoom</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:#02030c;color:#e4e8ff;font-family:system-ui,sans-serif}#fractal{position:fixed;inset:0;width:100%;height:100%;display:block;cursor:crosshair;touch-action:none}.controls{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:18px;padding:12px 16px;background:#080b22c9;border:1px solid #8f87ff38;border-radius:16px;backdrop-filter:blur(18px);font-size:12px;max-width:calc(100% - 24px);flex-wrap:wrap;justify-content:center}label{display:flex;gap:8px;align-items:center}input{width:90px;accent-color:#9e79ff}button{background:#252341;border:1px solid #9893ff45;color:inherit;border-radius:9px;padding:8px 12px;cursor:pointer}button:focus-visible,input:focus-visible{outline:2px solid #72eaff;outline-offset:4px}#hint{position:fixed;left:16px;bottom:16px;color:#9aa3c9;font-size:11px;letter-spacing:.04em;opacity:.7;user-select:none}@media(max-width:480px){.controls{gap:9px}input{width:65px}#hint{display:none}}
+</style>
+</head><body>
+<!-- Interaktiver Mandelbrot-Tiefenzoom: Mausrad zoomt, Ziehen verschiebt, Steuerleiste regelt Iterationen und Palette. -->
+<canvas id="fractal" aria-label="Mandelbrot-Menge mit tiefem Zoom in Blau- und Violetttönen"></canvas>
+<div id="hint">Rad: Zoom · Ziehen: Verschieben · Doppelklick: Reinzoomen</div>
+<!-- Steuerleiste: htmx lädt sie aus mandelbrot/controls.html und tauscht sie beim Ausblenden gegen mandelbrot/show.html. -->
+<div id="controls-slot" hx-get="mandelbrot/controls.html" hx-trigger="load" hx-swap="outerHTML"></div>
+<script src="assets/js/htmx.min.js"></script>
+<script>
+'use strict';
+if (new URLSearchParams(location.search).get('clean') === '1') document.getElementById('controls-slot').remove();
+</script>
+<script>
+'use strict';
+(()=>{
+const canvas=document.getElementById('fractal'),ctx=canvas.getContext('2d',{alpha:false});
+let W=0,H=0,img=null,dirty=true,raf=0,last=0;
+let cx=-0.65,cy=0,span=3.1;
+const playing={on:!matchMedia('(prefers-reduced-motion: reduce)').matches};
+const target={x:-0.743643887037151,y:0.12646520606238};
+const palettes=[
+ [[6,10,26],[36,52,140],[38,120,214],[64,196,222],[142,238,224],[246,250,255],[242,166,92],[122,58,160],[6,10,26]],
+ [[4,6,20],[24,32,96],[110,60,180],[232,92,160],[250,196,120],[252,244,214],[46,96,200],[4,6,20]],
+ [[2,8,14],[10,60,72],[24,150,140],[150,220,150],[250,240,150],[240,110,80],[60,20,60],[2,8,14]]
+];
+let paletteIndex=0,lut=[];
+function buildLut(){
+ lut=[];
+ const stops=palettes[paletteIndex],segs=stops.length-1;
+ for(let i=0;i<512;i++){
+  const t=i/512*segs,s=Math.min(segs-1,Math.floor(t)),f=t-s,a=stops[s],b=stops[s+1];
+  lut.push([a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f,a[2]+(b[2]-a[2])*f]);
+ }
+}
+buildLut();
+const val=(id,fallback)=>{const el=document.getElementById(id);return el?Number(el.value):fallback};
+const iterations=()=>val('iters',220);
+function resize(){
+ const dpr=Math.min(devicePixelRatio||1,1.5);
+ W=canvas.width=Math.max(320,Math.round(innerWidth*dpr));
+ H=canvas.height=Math.max(240,Math.round(innerHeight*dpr));
+ img=ctx.createImageData(W,1);
+ startRender();
+}
+function computeRow(y){
+ const max=iterations(),pix=img.data,aspect=W/H,im=cy+(y/H-.5)*span,base=-.5*span*aspect,inc=span*aspect/W;
+ for(let x=0;x<W;x++){
+  const cr=cx+base+x*inc;
+  let zr=0,zi=0,zr2=0,zi2=0,n=0;
+  while(n<max&&zr2+zi2<=256){zi=2*zr*zi+im;zr=zr2-zi2+cr;zr2=zr*zr;zi2=zi*zi;n++;}
+  let r=6,g=8,b=20;
+  if(n<max){
+   const mu=n+1-Math.log(Math.log(zr2+zi2)*.5)/Math.LN2;
+   const f=(mu*.045%1+1)%1*511,i=f|0,c=f-i,a=lut[i],d=lut[i+1&511];
+   r=a[0]+(d[0]-a[0])*c;g=a[1]+(d[1]-a[1])*c;b=a[2]+(d[2]-a[2])*c;
+  }
+  const p=x<<2;pix[p]=r;pix[p+1]=g;pix[p+2]=b;pix[p+3]=255;
+ }
+ ctx.putImageData(img,0,y);
+}
+// Interlace-Pässe (8|0),(4|4),(2|2),(2|1): jede Zeile genau einmal berechnet, grob zuerst.
+const passes=[[8,0],[4,4],[2,2],[2,1]];
+const render={pass:0,y:passes[0][1]};
+function startRender(){render.pass=0;render.y=passes[0][1];dirty=true;}
+function renderBudget(){
+ const t0=performance.now();
+ while(performance.now()-t0<12){
+  computeRow(render.y);
+  render.y+=passes[render.pass][0];
+  if(render.y>=H){
+   render.pass++;
+   if(render.pass>=passes.length){dirty=false;return;}
+   render.y=passes[render.pass][1];
+  }
+ }
+}
+function frame(now){
+ raf=0;
+ if(playing.on){
+  if(!last)last=now;
+  const dt=Math.min((now-last)/1000,.05);last=now;
+  span*=Math.pow(.82,dt);
+  cx+=(target.x-cx)*.012;cy+=(target.y-cy)*.012;
+  if(span<1e-13)span=1e-13;
+  dirty=true;
+ }else last=0;
+ if(dirty)renderBudget();
+ raf=requestAnimationFrame(frame);
+}
+function sync(){
+ const pause=document.getElementById('pause');
+ if(pause){pause.textContent=playing.on?'Pause':'Start';pause.setAttribute('aria-pressed',String(playing.on));}
+}
+document.addEventListener('click',e=>{
+ if(e.target.closest('#pause')){playing.on=!playing.on;last=0;sync();}
+ if(e.target.closest('#palette')){paletteIndex=(paletteIndex+1)%palettes.length;buildLut();startRender();}
+});
+document.addEventListener('input',e=>{if(e.target.id==='iters')startRender();});
+canvas.addEventListener('wheel',e=>{
+ e.preventDefault();
+ const f=Math.pow(1.0016,e.deltaY),aspect=W/H;
+ const mx=(e.offsetX/W-.5)*span*aspect,my=(e.offsetY/H-.5)*span;
+ cx=mx+(cx-mx)*f;cy=my+(cy-my)*f;
+ span*=f;
+ startRender();
+},{passive:false});
+canvas.addEventListener('pointerdown',e=>{
+ canvas.setPointerCapture(e.pointerId);
+ let lx=e.clientX,ly=e.clientY;
+ const move=ev=>{
+  const s=span/H;
+  cx-=(ev.clientX-lx)*s;cy-=(ev.clientY-ly)*s;
+  lx=ev.clientX;ly=ev.clientY;
+  dirty=true;
+ };
+ const up=()=>{canvas.removeEventListener('pointermove',move);canvas.removeEventListener('pointerup',up);canvas.removeEventListener('pointercancel',up);};
+ canvas.addEventListener('pointermove',move);
+ canvas.addEventListener('pointerup',up);
+ canvas.addEventListener('pointercancel',up);
+});
+canvas.addEventListener('dblclick',()=>{span*=.5;startRender();});
+addEventListener('resize',resize);
+resize();
+sync();
+raf=requestAnimationFrame(frame);
+})();
+</script></body></html>
