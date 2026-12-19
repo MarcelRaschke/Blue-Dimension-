@@ -1,0 +1,5 @@
+<div class="controls" id="controls"><button id="pause" type="button">Pause</button><label>Iterationen <input id="iters" aria-label="Iterationen" type="range" min="60" max="600" value="220" step="20"></label><button id="palette" type="button">Palette</button><button id="hide" type="button" title="Steuerung ausblenden · H" hx-get="mandelbrot/show.html" hx-target="#controls" hx-swap="outerHTML">Ausblenden</button></div>
+<script>
+'use strict';
+document.addEventListener('keydown',e=>{if(e.target instanceof HTMLInputElement)return;if(e.key.toLowerCase()==='h'){const b=document.querySelector('#hide, #show');if(b)b.click();}});
+</script>

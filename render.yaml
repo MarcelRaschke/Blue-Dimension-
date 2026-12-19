@@ -1,14 +1,102 @@
-# Render Blueprint for the Blue-Dimension web service.
-# Pins the service to the static Docker build after the PHP-to-static conversion,
-# so the service configuration is versioned with the code instead of drifting in
-# the Render dashboard. One-time sync: Render dashboard -> connect this repo as a
-# Blueprint (or Settings -> Blueprint -> Sync), then Manual Deploy. Fields not set
-# here keep their existing dashboard values on sync.
+# Render Blueprint for the Blue-Dimension static site.
+#
+# History: an earlier version of this file declared a Docker web service
+# (runtime: docker, dockerfilePath: ./Dockerfile). The existing Render
+# service Blue-Dimension (srv-db6a667lot8c739eoqa0) is a static site,
+# and Render cannot adopt a static site into a service of a different
+# runtime, so every Blueprint sync failed (exs-dccjtomq1p3s738ek740,
+# 09.12.2026). This file now matches the existing resource: same name,
+# same runtime. The sync can associate with the running static site and
+# clears the stale PHP-era build configuration on it.
+#
+# After merge: Render Dashboard -> Blueprint exs-dccjtomq1p3s738ek740 ->
+# Sync now (associate with the existing Blue-Dimension static site), then
+# Manual Deploy. Verify with curl -I on the service URL.
+#
+# Parity notes (former nginx config, docker/nginx/conf.d/app.conf):
+# - Security headers re-declared below via the static-site headers feature.
+# - Clean URLs (/news -> news.html) re-declared as explicit rewrites,
+#   one per page, replacing the nginx try_files behaviour.
+# - Legacy .php paths stay 404 without a rule: no PHP files exist in
+#   public/, so the static site returns 404 for them on its own.
+# - Asset caching: 30 days for /assets/* (former "expires 30d").
 services:
   - type: web
     name: Blue-Dimension
-    runtime: docker
-    dockerfilePath: ./Dockerfile
+    runtime: static
     branch: main
+    # public/ is pre-rendered; the build step is a no-op. This field must be
+    # set explicitly: an unset buildCommand would keep the stale, failing
+    # PHP-era build command from the dashboard after the sync.
+    buildCommand: 'true'
+    staticPublishPath: ./public
     autoDeploy: true
-    healthCheckPath: /
+    headers:
+      - path: /*
+        name: X-Frame-Options
+        value: SAMEORIGIN
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: X-XSS-Protection
+        value: 1; mode=block
+      - path: /*
+        name: Referrer-Policy
+        value: no-referrer-when-downgrade
+      - path: /assets/*
+        name: Cache-Control
+        value: public, max-age=2592000
+    routes:
+      # Clean URLs, one rewrite per page (nginx try_files parity):
+      - type: rewrite
+        source: /ai-track-analyse
+        destination: /ai-track-analyse.html
+      - type: rewrite
+        source: /biography
+        destination: /biography.html
+      - type: rewrite
+        source: /biography-en
+        destination: /biography-en.html
+      - type: rewrite
+        source: /biography-enhanced
+        destination: /biography-enhanced.html
+      - type: rewrite
+        source: /blue-dimension-gallery
+        destination: /blue-dimension-gallery.html
+      - type: rewrite
+        source: /djjj-integration-overview
+        destination: /djjj-integration-overview.html
+      - type: rewrite
+        source: /djjj-signature-bridge
+        destination: /djjj-signature-bridge.html
+      - type: rewrite
+        source: /events
+        destination: /events.html
+      - type: rewrite
+        source: /gallery
+        destination: /gallery.html
+      - type: rewrite
+        source: /gbook
+        destination: /gbook.html
+      - type: rewrite
+        source: /glsl-shader-automation
+        destination: /glsl-shader-automation.html
+      - type: rewrite
+        source: /links
+        destination: /links.html
+      - type: rewrite
+        source: /making-of
+        destination: /making-of.html
+      - type: rewrite
+        source: /music
+        destination: /music.html
+      - type: rewrite
+        source: /neon-wave
+        destination: /neon-wave.html
+      - type: rewrite
+        source: /news
+        destination: /news.html
+      - type: rewrite
+        source: /pixel2voxel
+        destination: /pixel2voxel.html

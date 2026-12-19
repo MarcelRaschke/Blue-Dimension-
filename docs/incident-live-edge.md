@@ -310,9 +310,10 @@ Trigger-Umstellung).
 | # | Schritt | Spec | Owner | Blockiert von |
 |---|---|---|---|---|
 | 1 | Entscheidungs-Gate beantworten (Abschnitt 8) | — | Repo-Owner | nichts |
+| 1b | `DEPLOY_KEY`, `DEPLOY_HOST`, `DEPLOY_USER` als Secrets anlegen (`DEPLOYMENT.md`, "GitHub Secrets Configuration") | — | Repo-Owner | nichts — **aktuell der tatsächliche Blocker, siehe Abschnitt 12** |
 | 2 | `DEPLOY_KNOWN_HOSTS` generieren + Fingerabdruck abgleichen | B, 10.1 | Repo-Owner | nichts |
-| 3 | Workflow-Snippet aus 10.2 als PR — ✅ erledigt | B | Claude (auf Zuruf) | Schritt 2 für den echten Test, PR selbst nicht |
-| 4 | Verifikation (10.3, Schritt 3) | B | Repo-Owner oder Claude mit Freigabe | Schritt 2+3 |
+| 3 | Workflow-Snippet aus 10.2 als PR — ✅ erledigt (PR #50), danach 3× nachgebessert (#62, #63, #64) | B | Claude (auf Zuruf) | Schritt 2 für den echten Test, PR selbst nicht |
+| 4 | Verifikation (10.3, Schritt 3) | B | Repo-Owner oder Claude mit Freigabe | Schritt 1b+2+3 |
 | 5 | Auto-Deploy scharfschalten (10.3, Schritt 4) | B | Repo-Owner | Schritt 4 grün |
 | 6 | Cloudflare-Repo identifizieren | A | Repo-Owner | nichts |
 | 7 | Guard A.1 im Cloudflare-Repo einbauen | A | wer dort Zugriff hat | Schritt 6 |
@@ -323,4 +324,47 @@ ausschliesslich Code, der bereits in diesem Repo liegt.
 
 ---
 
-_Letzte Aktualisierung: 2026-11-06 — Schritt 3 (Abschnitt 11) umgesetzt: `DEPLOY_KNOWN_HOSTS` in `deploy.yml` verdrahtet. Abschnitte 6–11 (Spec) am 2026-11-05 ergänzt; Abschnitte 1–5 unverändert aus der vorherigen Session übernommen._
+## 12. Nachbesserungen an PR #50 und aktueller Blocker (Stand 2026-12-07)
+
+PR #50 (Abschnitt 10.2) hatte zwei echte Bugs, die erst beim tatsächlichen Ausführen sichtbar
+wurden und drei Folge-PRs brauchten:
+
+- **#62 „secrets nicht in Step-if verwenden"**: `if: ${{ secrets.DEPLOY_KNOWN_HOSTS != '' }}`
+  auf Step-Ebene ist in GitHub Actions nicht zulässig. Fix: das Secret läuft jetzt über ein
+  Job-level `env: KNOWN_HOSTS_SECRET: ${{ secrets.DEPLOY_KNOWN_HOSTS }}`, der Step prüft
+  `if: ${{ env.KNOWN_HOSTS_SECRET != '' }}`. Dasselbe Muster wurde auf die drei
+  Slack-Notification-Steps (`SLACK_WEBHOOK_SECRET`) übertragen.
+- **#63 „Fix failing deploy workflow"**: `SOURCE_DIR`/`REMOTE_PATH` beim `ssh-deploy`-Schritt
+  hiessen tatsächlich `SOURCE`/`TARGET`; ein neuer erster Schritt „Check required deployment
+  secrets" prüft `DEPLOY_KEY`/`DEPLOY_HOST`/`DEPLOY_USER` explizit und bricht mit klarer
+  Fehlermeldung ab, statt den Lauf erst später unverständlich scheitern zu lassen.
+- **#64 „Backup-Fehler stoppt den Deploy, Pfad für known_hosts korrigieren"**: `env:`-Blöcke
+  in GitHub Actions expandieren `~` nicht — `DEPLOY_KNOWN_HOSTS: ~/.ssh/deploy_known_hosts`
+  im `env:` blieb buchstäblich `~/...` statt zum echten Pfad aufgelöst zu werden. Fix: der Pfad
+  wird jetzt per `export DEPLOY_KNOWN_HOSTS="$HOME/.ssh/deploy_known_hosts"` direkt im
+  `run:`-Skript gesetzt. Gleichzeitig wurde der Backup-Schritt verschärft: ein Fehlschlag
+  stoppt jetzt den Job, statt nur eine Warnung zu loggen und ohne Backup weiterzulaufen.
+
+`deploy.yml` ist seit `598a8bc` (#64) in sich korrekt — lokal gegen die tatsächliche
+Skript-Logik nachvollzogen, nicht nur angenommen.
+
+**Tatsächlicher aktueller Blocker, verifiziert über die echten CI-Logs** (nicht aus der Doku
+übernommen): Jeder `workflow_dispatch`-Lauf von `deploy.yml` schlägt weiterhin fehl — aber
+jetzt ganz am Anfang, im neuen Schritt „Check required deployment secrets" (zuletzt Lauf
+47014377395 auf `598a8bc`, 2026-12-03). `DEPLOY_KEY`, `DEPLOY_HOST` und `DEPLOY_USER` sind im
+Repository nach wie vor nicht als Secrets hinterlegt (Abschnitt 11, Schritt 1b) — das war in
+Abschnitt 10.1 ursprünglich nur für `DEPLOY_KNOWN_HOSTS` explizit genannt, gilt aber genauso für
+die drei Basis-Secrets, die es nie gab.
+
+**Wichtig für jede künftige Session**: `gh api repos/.../actions/secrets` ist über diesen
+Proxy gesperrt ("Access to this GitHub Actions path is not permitted through this proxy",
+HTTP 403) — eine Session kann also weder die vorhandenen Secret-Namen auflisten noch neue
+Secrets setzen, selbst mit den echten Werten. Das Anlegen von `DEPLOY_KEY`, `DEPLOY_HOST`,
+`DEPLOY_USER` und `DEPLOY_KNOWN_HOSTS` muss der Betreiber selbst ausführen — entweder im
+GitHub-Web-UI (Settings → Secrets and variables → Actions) oder mit `gh secret set` auf dem
+eigenen Rechner (Befehle bereits in `DEPLOYMENT.md`, „Adding Secrets via CLI"). Private
+Schlüssel oder andere Secret-Werte gehören nicht in eine Chat-Konversation mit einer Session.
+
+---
+
+_Letzte Aktualisierung: 2026-12-07 — Abschnitt 12 ergänzt: PR #50 brauchte drei Nachbesserungen (#62–#64), aktueller Blocker ist das Fehlen von DEPLOY_KEY/HOST/USER als Secrets (Abschnitt 11, Schritt 1b), nicht mehr DEPLOY_KNOWN_HOSTS allein; Secrets-API für Sessions bestätigt gesperrt. Schritt 3 (Abschnitt 11) am 2026-11-06 umgesetzt. Abschnitte 6–11 (Spec) am 2026-11-05 ergänzt; Abschnitte 1–5 unverändert aus der vorherigen Session übernommen._
