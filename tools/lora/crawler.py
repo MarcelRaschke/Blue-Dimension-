@@ -5,7 +5,7 @@ from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit, urldefrag
 from urllib.request import build_opener, HTTPRedirectHandler, Request
 from urllib.robotparser import RobotFileParser
-import xml.etree.ElementTree as ET
+import defusedxml.ElementTree as ET
 
 HOSTS = {"lora.ch", "www.lora.ch", "backend.lora.ch", "webradio.lora.ch", "webarchiv.lora.ch"}
 UA = "DJJJ-EvidenceBot/1.0"

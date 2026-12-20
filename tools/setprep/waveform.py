@@ -1,0 +1,237 @@
+"""3-Band-Wellenform (Low/Mid/High) als vorberechnetes JSON fuer TouchDesigner."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import wave
+from datetime import datetime, timezone
+from difflib import SequenceMatcher
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+
+SCHEMA = "djjj.bands.v1"
+DEFAULT_BANDS: Tuple[Tuple[str, float, float], ...] = (
+    ("low", 20.0, 200.0),
+    ("mid", 200.0, 2000.0),
+    ("high", 2000.0, 16000.0),
+)
+DEFAULT_FPS = 30
+DEFAULT_N_FFT = 2048
+DEFAULT_DB_FLOOR = -60.0
+DEFAULT_DB_CEILING = 0.0
+MAX_FRAMES = 200_000
+
+
+def _require_numpy() -> Any:
+    try:
+        import numpy
+    except ImportError as error:
+        raise RuntimeError(
+            "numpy fehlt: python3 -m pip install -r requirements-setprep.txt"
+        ) from error
+    return numpy
+
+
+def _decode_pcm(raw: bytes, width: int, numpy: Any) -> Any:
+    if width == 1:
+        data = numpy.frombuffer(raw, dtype=numpy.uint8).astype(numpy.float32)
+        return (data - 128.0) / 128.0
+    if width == 2:
+        data = numpy.frombuffer(raw, dtype="<i2").astype(numpy.float32)
+        return data / 32768.0
+    if width == 3:
+        trimmed = numpy.frombuffer(raw, dtype=numpy.uint8)
+        trimmed = trimmed[: (len(trimmed) // 3) * 3].reshape(-1, 3).astype(numpy.int32)
+        packed = trimmed[:, 0] | (trimmed[:, 1] << 8) | (trimmed[:, 2] << 16)
+        packed = numpy.where(packed >= 0x800000, packed - 0x1000000, packed)
+        return packed.astype(numpy.float32) / 8388608.0
+    if width == 4:
+        data = numpy.frombuffer(raw, dtype="<i4").astype(numpy.float32)
+        return data / 2147483648.0
+    raise ValueError(f"PCM-Breite {width * 8} Bit nicht unterstuetzt")
+
+
+def read_wav(path: Path) -> Tuple[Any, int, int]:
+    """Liest eine PCM-WAV-Datei und mischt sie zu Mono herunter."""
+    numpy = _require_numpy()
+    with wave.open(str(path), "rb") as handle:
+        channels = handle.getnchannels()
+        width = handle.getsampwidth()
+        rate = handle.getframerate()
+        compression = handle.getcomptype()
+        if compression != "NONE":
+            raise ValueError(f"{path.name}: komprimiertes WAV ({compression}) nicht unterstuetzt")
+        frames = handle.readframes(handle.getnframes())
+    samples = _decode_pcm(frames, width, numpy)
+    if channels > 1:
+        usable = (len(samples) // channels) * channels
+        samples = samples[:usable].reshape(-1, channels).mean(axis=1)
+    return samples, rate, channels
+
+
+def _band_bins(freqs: Any, edges: Iterable[Tuple[str, float, float]], numpy: Any) -> List[Any]:
+    masks = []
+    for _, low, high in edges:
+        masks.append((freqs >= low) & (freqs < high))
+    return [numpy.asarray(mask) for mask in masks]
+
+
+def _normalize(db_values: Any, db_floor: float, db_ceiling: float, numpy: Any) -> Any:
+    span = max(db_ceiling - db_floor, 1e-6)
+    return numpy.clip((db_values - db_floor) / span, 0.0, 1.0)
+
+
+def analyze(
+    path: Path,
+    fps: int = DEFAULT_FPS,
+    bands: Sequence[Tuple[str, float, float]] = DEFAULT_BANDS,
+    n_fft: int = DEFAULT_N_FFT,
+    db_floor: float = DEFAULT_DB_FLOOR,
+    db_ceiling: float = DEFAULT_DB_CEILING,
+) -> Dict[str, Any]:
+    """Berechnet Band-Envelopes (0..1) je Frame sowie Gesamt-RMS."""
+    if fps <= 0:
+        raise ValueError("fps muss groesser 0 sein")
+    numpy = _require_numpy()
+    samples, rate, channels = read_wav(path)
+    if samples.size == 0:
+        raise ValueError(f"{path.name}: keine Audio-Frames")
+    if rate < 4000:
+        raise ValueError(f"{path.name}: Abtastrate {rate} Hz zu niedrig")
+
+    hop = max(1, int(round(rate / fps)))
+    window = numpy.hanning(n_fft).astype(numpy.float32)
+    freqs = numpy.fft.rfftfreq(n_fft, 1.0 / rate)
+    masks = _band_bins(freqs, bands, numpy)
+
+    if samples.size < n_fft:
+        samples = numpy.pad(samples, (0, n_fft - samples.size))
+    frame_count = 1 + (samples.size - n_fft) // hop
+    frame_count = min(frame_count, MAX_FRAMES)
+    energies = numpy.zeros((len(bands), frame_count), dtype=numpy.float64)
+    overall = numpy.zeros(frame_count, dtype=numpy.float64)
+
+    block = 512
+    for start in range(0, frame_count, block):
+        stop = min(start + block, frame_count)
+        offsets = numpy.arange(start, stop) * hop
+        indices = offsets[:, None] + numpy.arange(n_fft)[None, :]
+        chunk = samples[indices] * window
+        power = numpy.abs(numpy.fft.rfft(chunk, axis=1)) ** 2
+        overall[start:stop] = power.sum(axis=1)
+        for band_index, mask in enumerate(masks):
+            energies[band_index, start:stop] = power[:, mask].sum(axis=1)
+
+    scale = float(n_fft) ** 2
+    with numpy.errstate(divide="ignore"):
+        db = 10.0 * numpy.log10(energies / scale + 1e-12)
+        rms_db = 10.0 * numpy.log10(overall / scale + 1e-12)
+    normalized = _normalize(db, db_floor, db_ceiling, numpy)
+    rms = _normalize(rms_db, db_floor, db_ceiling, numpy)
+
+    payload = {
+        "schema": SCHEMA,
+        "generated_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
+        "source": {
+            "file": path.name,
+            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            "sample_rate": rate,
+            "channels": channels,
+        },
+        "analysis": {
+            "fps": fps,
+            "hop": hop,
+            "n_fft": n_fft,
+            "window": "hann",
+            "db_floor": db_floor,
+            "db_ceiling": db_ceiling,
+            "band_edges": [
+                {"name": name, "low_hz": low, "high_hz": high} for name, low, high in bands
+            ],
+        },
+        "frames": frame_count,
+        "duration_s": round(samples.size / rate, 3),
+        "bands": {
+            name: [round(float(value), 4) for value in normalized[index]]
+            for index, (name, _, _) in enumerate(bands)
+        },
+        "rms": [round(float(value), 4) for value in rms],
+        "db": {
+            name: [round(float(value), 2) for value in db[index]]
+            for index, (name, _, _) in enumerate(bands)
+        },
+    }
+    return payload
+
+
+def slugify(value: str) -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9]+", "-", value).strip("-").lower()
+    return cleaned or "track"
+
+
+def match_track_id(filename: str, pool: Dict[str, Any], threshold: float = 0.82) -> Optional[str]:
+    stem = Path(filename).stem
+    normalized = re.sub(r"\s+", " ", re.sub(r"[_\.]+", " ", stem)).strip().lower()
+    best: Tuple[float, Optional[str]] = (0.0, None)
+    for track in pool.get("tracks", []):
+        candidate = f"{track.get('artist', '')} {track.get('title', '')} {track.get('mix', '')}"
+        candidate = re.sub(r"\s+", " ", candidate).strip().lower()
+        score = SequenceMatcher(None, normalized, candidate).ratio()
+        if score > best[0]:
+            best = (score, track.get("id"))
+    return best[1] if best[0] >= threshold else None
+
+
+def write_atomic(payload: Any, target: Path) -> Path:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_suffix(target.suffix + ".tmp")
+    temporary.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
+    temporary.replace(target)
+    return target
+
+
+def export_directory(
+    wav_dir: Path,
+    out_dir: Path,
+    pool: Optional[Dict[str, Any]] = None,
+    fps: int = DEFAULT_FPS,
+    pattern: str = "*.wav",
+    db_floor: float = DEFAULT_DB_FLOOR,
+) -> Dict[str, Any]:
+    """Analysiert alle WAVs eines Ordners und schreibt JSON plus Index-Manifest."""
+    files = sorted(Path(wav_dir).glob(pattern))
+    index: Dict[str, Any] = {
+        "schema": "djjj.bands.index.v1",
+        "generated_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
+        "fps": fps,
+        "band_edges": [
+            {"name": name, "low_hz": low, "high_hz": high} for name, low, high in DEFAULT_BANDS
+        ],
+        "entries": [],
+    }
+    failures: List[Dict[str, str]] = []
+    for path in files:
+        try:
+            payload = analyze(path, fps=fps, db_floor=db_floor)
+        except (ValueError, RuntimeError) as error:
+            failures.append({"file": path.name, "error": str(error)})
+            continue
+        identifier = match_track_id(path.name, pool) if pool else None
+        name = f"{slugify(path.stem)}{'-' + identifier if identifier else ''}.bands.json"
+        target = write_atomic(payload, Path(out_dir) / name)
+        index["entries"].append(
+            {
+                "track_id": identifier,
+                "wav": path.name,
+                "bands_file": target.name,
+                "frames": payload["frames"],
+                "duration_s": payload["duration_s"],
+                "sha256": payload["source"]["sha256"],
+            }
+        )
+    index["count"] = len(index["entries"])
+    index["failures"] = failures
+    write_atomic(index, Path(out_dir) / "index.json")
+    return index

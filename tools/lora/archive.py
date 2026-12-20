@@ -1,7 +1,7 @@
 """Index supplied public RSS metadata without downloading copyrighted audio."""
 import argparse, hashlib, json, re
 from pathlib import Path
-import xml.etree.ElementTree as ET
+import defusedxml.ElementTree as ET
 PATTERN = re.compile(r"\bjesse\s+j(?:ay)?\b|galaxy\s+space\s+night|blue\s+dimension", re.I)
 def index(raw, source):
     rows = []

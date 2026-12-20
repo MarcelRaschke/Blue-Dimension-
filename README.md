@@ -411,6 +411,25 @@ docker stats --no-stream blue-dimension-api-server
 - Regular backups recommended
 - No sensitive data in logs (audit logging)
 
+## Set-Pipeline (B2B-Set, TrackIDs, Waveform)
+
+`tools/setprep/` bereitet das woechentliche 6h-B2B-Set vor, wertet nach der Sendung die TrackIDs aus
+und exportiert die 3-Band-Wellenform (Low/Mid/High) fuer TouchDesigner.
+
+```bash
+python3 -m pip install -r requirements-setprep.txt
+python3 tools/setprep/cli.py pool     --csv pool.csv --out build/setprep/pool.json
+python3 tools/setprep/cli.py plan     --pool build/setprep/pool.json --out build/setprep/setplan \
+                                      --djs "Jesse Jay" "B2B Guest" --block 90
+python3 tools/setprep/cli.py waveform --wav-dir ~/pool-wav --out-dir ~/djjj/bands --pool build/setprep/pool.json
+python3 tools/setprep/cli.py trackids --history history.xml --pool build/setprep/pool.json \
+                                      --plan build/setprep/setplan.json --out build/setprep/trackids
+```
+
+Details, Regeln (70/30, Camelot-Pruefung, Phasenfenster), JSON-Schemata, TouchDesigner-Anbindung
+und Testplan: [docs/SET-PIPELINE.md](docs/SET-PIPELINE.md). Tests:
+`python3 -m unittest discover -s tests/setprep -v`.
+
 ## Development
 
 ### Project Structure
@@ -427,6 +446,7 @@ blue-dimension-/
 │   ├── api-server/                # Metadata and analytics API
 │   ├── web-dashboard/             # React monitoring interface
 │   └── chunk-viewer/              # Three.js chunk-grid viewer
+├── tools/setprep/                  # Set-Plan, TrackIDs, 3-Band-Waveform
 ├── .github/workflows/             # CI/CD pipeline
 └── README.md                       # This file
 ```

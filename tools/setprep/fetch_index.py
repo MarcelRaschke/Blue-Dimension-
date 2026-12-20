@@ -1,0 +1,117 @@
+"""Audio-Dateien eines Drive-/Library-Index herunterladen (nur link-freigegebene Dateien)."""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+import urllib.request
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence
+
+USER_AGENT = "Mozilla/5.0 (compatible; setprep-fetch/1.0)"
+BASE = "https://drive.google.com/uc?export=download&id="
+
+
+def slugify_filename(name: str) -> str:
+    stem = re.sub(r"[\\\\/:*?\"<>|]+", "_", name).strip()
+    return stem[:180] or "track"
+
+
+def _confirm_token(html: bytes) -> Optional[str]:
+    match = re.search(rb"confirm=([0-9A-Za-z_\-]+)", html)
+    return match.group(1).decode() if match else None
+
+
+def download(drive_id: str, target: Path, timeout: float = 120.0) -> Path:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.exists() and target.stat().st_size > 0:
+        return target
+    request = urllib.request.Request(BASE + drive_id, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        payload = response.read()
+    token = _confirm_token(payload)
+    if token is not None:
+        confirm_url = f"https://drive.google.com/uc?export=download&confirm={token}&id={drive_id}"
+        request = urllib.request.Request(confirm_url, headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            payload = response.read()
+    if payload[:15].lstrip().lower().startswith(b"<!doctype html"):
+        raise RuntimeError(f"{target.name}: Drive liefert HTML statt Audio (nicht freigegeben?)")
+    if len(payload) < 1024:
+        raise RuntimeError(f"{target.name}: nur {len(payload)} Bytes - Shortcut oder Platzhalter")
+    temporary = target.with_suffix(target.suffix + ".part")
+    temporary.write_bytes(payload)
+    temporary.replace(target)
+    return target
+
+
+def read_index(path: Path) -> List[Dict[str, str]]:
+    import csv
+
+    rows: List[Dict[str, str]] = []
+    with Path(path).open("r", encoding="utf-8-sig", newline="") as handle:
+        for row in csv.DictReader(handle):
+            identifier = (row.get("drive_id") or row.get("id") or "").strip()
+            name = (row.get("filename") or row.get("name") or "").strip()
+            if identifier and name:
+                rows.append({"id": identifier, "filename": name, "folder": (row.get("folder_path") or "").strip()})
+    return rows
+
+
+def select(rows: List[Dict[str, str]], pattern: Optional[str], limit: Optional[int], max_bytes: Optional[int], sizes: Dict[str, int]) -> List[Dict[str, str]]:
+    regex = re.compile(pattern, re.IGNORECASE) if pattern else None
+    chosen: List[Dict[str, str]] = []
+    for row in rows:
+        if regex and not regex.search(row["filename"]):
+            continue
+        size = sizes.get(row["id"])
+        if max_bytes is not None and size is not None and size > max_bytes:
+            continue
+        chosen.append(row)
+        if limit is not None and len(chosen) >= limit:
+            break
+    return chosen
+
+
+def read_sizes(path: Path) -> Dict[str, int]:
+    import csv
+
+    sizes: Dict[str, int] = {}
+    with Path(path).open("r", encoding="utf-8-sig", newline="") as handle:
+        for row in csv.DictReader(handle):
+            identifier = (row.get("drive_id") or row.get("id") or "").strip()
+            raw = (row.get("size_bytes") or "").strip()
+            if identifier and raw.isdigit():
+                sizes[identifier] = int(raw)
+    return sizes
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description="Audio aus einem Drive-Index laden")
+    parser.add_argument("--index", required=True, help="CSV mit drive_id + filename")
+    parser.add_argument("--out-dir", required=True)
+    parser.add_argument("--pattern", default=None, help="Regex auf den Dateinamen")
+    parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument("--max-mb", type=float, default=None)
+    args = parser.parse_args(argv)
+
+    rows = read_index(Path(args.index))
+    sizes = read_sizes(Path(args.index))
+    max_bytes = int(args.max_mb * 1024 * 1024) if args.max_mb else None
+    chosen = select(rows, args.pattern, args.limit, max_bytes, sizes)
+    failures = 0
+    for row in chosen:
+        target = Path(args.out_dir) / slugify_filename(row["filename"])
+        try:
+            download(row["id"], target)
+            print(f"ok   {target.name} ({target.stat().st_size / 1_048_576:.1f} MB)")
+        except Exception as error:  # noqa: BLE001
+            failures += 1
+            print(f"fail {row['filename']}: {error}", file=sys.stderr)
+    print(f"{len(chosen) - failures}/{len(chosen)} Dateien in {args.out_dir}")
+    return 0 if failures == 0 else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
