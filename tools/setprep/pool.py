@@ -106,12 +106,58 @@ _EXTENSION_RE = re.compile(r"\.[A-Za-z0-9]{2,5}$")
 _SEPARATOR_RE = re.compile(r"^(?P<artist>.+?)\s+[-\u2013]\s+(?P<title>.+)$")
 _LEADING_NOISE_RE = re.compile(r"^[\s!+*#\-\u2013.\]]+")
 _PAREN_RE = re.compile(r"\s*\(([^()]*)\)\s*$")
+_NUMBERING_RE = re.compile(r"^\s*(?:\(\d{1,3}\)|\d{1,3}\s*[.\-)]|a!)\s*")
+_MOJIBAKE_HINTS = ("Ã", "Â", "â€")
+
+
+_TRAILING_SEPARATOR_RE = re.compile(r"\s*[-\u2013]\s*$")
+TRUNCATED_TITLE = "(Titel im Dateinamen abgeschnitten)"
+
+
+def strip_numbering(value: str) -> str:
+    previous = None
+    current = value
+    while previous != current:
+        previous = current
+        current = _NUMBERING_RE.sub("", current)
+    return current.strip()
+
+
+def clean_prefix(value: str) -> str:
+    """Entfernt wiederholt Rauschzeichen und Track-Nummern am Namensanfang."""
+    previous = None
+    current = value
+    while previous != current:
+        previous = current
+        cleaned = _NUMBERING_RE.sub("", _LEADING_NOISE_RE.sub("", current))
+        current = cleaned.strip()
+    return current
+
+
+def repair_mojibake(value: str) -> str:
+    """Repariert doppelt kodierte UTF-8-Sequenzen, wenn sie eindeutig erkennbar sind."""
+    current = value
+    for _ in range(2):
+        if not any(hint in current for hint in _MOJIBAKE_HINTS):
+            return current
+        try:
+            candidate = current.encode("latin-1").decode("utf-8")
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            return current
+        if candidate == current:
+            return current
+        current = candidate
+    return current
 
 
 def parse_index_filename(filename: str) -> Tuple[str, str, str]:
     """Artist, Titel und Mix aus einem Dateinamen wie 'Guy J - Fixation (Original Mix).aiff'."""
     stem = _EXTENSION_RE.sub("", str(filename)).strip()
-    candidate = stem.replace("_", " ").strip()
+    candidate = clean_prefix(stem.replace("_", " ").strip())
+    if _TRAILING_SEPARATOR_RE.search(candidate):
+        artist = clean_prefix(_TRAILING_SEPARATOR_RE.sub("", candidate))
+        if artist:
+            return (repair_mojibake(artist), TRUNCATED_TITLE, "")
     match = _SEPARATOR_RE.match(candidate)
     if match:
         artist = _LEADING_NOISE_RE.sub("", match.group("artist")).strip()
@@ -123,12 +169,16 @@ def parse_index_filename(filename: str) -> Tuple[str, str, str]:
     mix = mix_match.group(1).strip() if mix_match else ""
     if mix:
         title = title[: mix_match.start()].strip()
-    return (artist or "Unbekannt", title or candidate, mix)
+    artist = repair_mojibake(strip_numbering(artist))
+    title = repair_mojibake(title)
+    mix = repair_mojibake(mix)
+    return (artist or "Unbekannt", title or strip_numbering(candidate), mix)
 
 
 def load_index(
     path: Path,
     excluded_genres: Iterable[str] = DEFAULT_EXCLUDED_GENRES,
+    stats: Optional[Dict[str, int]] = None,
 ) -> List[Dict[str, Any]]:
     """Liest einen Drive-/Library-Index (Dateiname, Ordner) ohne BPM/Key-Spalten."""
     rows, fieldnames = _read_rows(path)
@@ -151,6 +201,8 @@ def load_index(
         artist, title, mix = parse_index_filename(filename)
         identifier = track_id(artist, title, mix)
         if identifier in seen:
+            if stats is not None:
+                stats["duplicates"] = stats.get("duplicates", 0) + 1
             continue
         seen.add(identifier)
 
@@ -186,8 +238,12 @@ def build_pool_from_index(
     excluded_genres: Iterable[str] = DEFAULT_EXCLUDED_GENRES,
     proven_ids: Optional[Iterable[str]] = None,
 ) -> Dict[str, Any]:
-    tracks = load_index(csv_path, excluded_genres=excluded_genres)
+    stats: Dict[str, int] = {}
+    tracks = load_index(csv_path, excluded_genres=excluded_genres, stats=stats)
     proven_hits = mark_proven(tracks, proven_ids or [])
+    summary = summarize(tracks)
+    summary["duplicates"] = stats.get("duplicates", 0)
+    summary["rows"] = len(tracks) + summary["duplicates"]
     return {
         "schema": SCHEMA,
         "generated_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
@@ -199,7 +255,7 @@ def build_pool_from_index(
         },
         "excluded_genres": sorted({genre for genre in excluded_genres}),
         "proven_hits": proven_hits,
-        "summary": summarize(tracks),
+        "summary": summary,
         "tracks": tracks,
     }
 

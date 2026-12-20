@@ -11,6 +11,7 @@ TrackIDs aus der Rekordbox-History auswerten.
 | `plan.py` | Phasen, B2B-Bloecke, 70/30, Camelot-/BPM-Validierung, Markdown |
 | `waveform.py` | 3-Band-Envelopes (numpy) plus Index-Manifest |
 | `player_core.py` | Laden/Interpolieren/Clamping der Envelopes (stdlib, getestet) |
+| `measure.py` | Messliste (Markdown) der Tracks ohne Key/BPM, sortiert und mit Ordnerverteilung |
 | `trackids.py` | Rekordbox-History/Text-Tracklist, Matching, Plan-Abweichung |
 | `touchdesigner/band_player_dat.py` | TD Text DAT: Envelopes auf CHOP-Kanaele |
 | `web/waveform-canvas.html` | Browser-QC: Envelopes und Set-Plan per Drag-and-drop ansehen |

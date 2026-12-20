@@ -91,6 +91,22 @@ python3 tools/setprep/cli.py pool --index Musik.csv --out build/setprep/pool.jso
   Tracks unter `excluded_from_plan` – das ist die Messliste für die AI-Track-Analyse
 - Dateien ohne `Artist - Title`-Muster landen mit `artist: Unbekannt` in derselben Liste (manuell nachpflegen)
 
+### Messliste erzeugen
+
+```bash
+python3 tools/setprep/cli.py measure \
+  --pool build/setprep/pool.json \
+  --out docs/set-prep/messliste-musik.md \
+  --title "Musik (Drive-Index, Stand 2026-12-20)"
+```
+
+Erzeugt eine alphabetisch sortierte Markdown-Tabelle (Artist · Titel · Mix · Ordner · Grund) mit
+Kopfstatistik und Ordnerverteilung; `--limit N` kürzt die Tabelle für Übersichten.
+
+Aktueller Stand aus dem Drive-Ordner `Musik` (`Musik.csv`, 1268 Index-Zeilen):
+[docs/set-prep/messliste-musik.md](set-prep/messliste-musik.md) — **1105 Tracks**, davon
+**685 direkt messbar**, **420** mit unklarem Artist, **163** Dubletten zusammengefasst.
+
 ## Schritt 2: Set-Plan
 
 ```bash

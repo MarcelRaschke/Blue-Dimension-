@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/setprep"))
 
 import cli
 import keys
+import measure as measure_module
 import plan as plan_module
 import player_core
 import pool as pool_module
@@ -169,9 +170,18 @@ class TestIndexImport(unittest.TestCase):
             ("!+! Tupel - The Matrix (Julius Jung Remix).aiff", ("Tupel", "The Matrix", "Julius Jung Remix")),
             ("Stephan Bodzin vs Marc Romboy - Luna (Original Mix).mp3", ("Stephan Bodzin vs Marc Romboy", "Luna", "Original Mix")),
             ("Oliver Schories_Bengalo_Dilby Remix.aiff", ("Unbekannt", "Oliver Schories Bengalo Dilby Remix", "")),
+            ("(01) Madloch, Subnode - Bariloche (Fabian Balino Remix).aiff", ("Madloch, Subnode", "Bariloche", "Fabian Balino Remix")),
+            ("02. Microtrauma - Rooftop (Original Mix).wav", ("Microtrauma", "Rooftop", "Original Mix")),
+            ("07 - Guy J - Fixation.wav", ("Guy J", "Fixation", "")),
+            ("!02 - Spiller, Sophie Ellis-Bextor -.wav", ("Spiller, Sophie Ellis-Bextor", "(Titel im Dateinamen abgeschnitten)", "")),
         ]
         for filename, expected in cases:
             self.assertEqual(pool_module.parse_index_filename(filename), expected, filename)
+
+    def test_mojibake_repair(self):
+        self.assertEqual(pool_module.repair_mojibake("S\u00c3\u00a9bastien"), "S\u00e9bastien")
+        self.assertEqual(pool_module.repair_mojibake("Guy J"), "Guy J")
+        self.assertEqual(pool_module.repair_mojibake("S\u00c3\u00c2\u00a9bastien"), "S\u00c3\u00c2\u00a9bastien")
 
     def test_index_pool_flags_everything(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -210,6 +220,92 @@ class TestIndexImport(unittest.TestCase):
             self.assertEqual(cli.main(["pool", "--index", str(index_path), "--out", str(target)]), 0)
             payload = json.loads(target.read_text())
             self.assertEqual(payload["tracks"][0]["artist"], "Guy J")
+
+
+class TestMeasureList(unittest.TestCase):
+    def pool(self):
+        return {
+            "schema": pool_module.SCHEMA,
+            "source": {"kind": "index", "file": "Musik.csv", "sha256": "a" * 64},
+            "summary": {"duplicates": 2, "rows": 5},
+            "tracks": [
+                {
+                    "artist": "Guy J",
+                    "title": "Fixation",
+                    "mix": "",
+                    "folder": "Musik",
+                    "filename": "!!Guy J - Fixation.wav",
+                    "flags": ["MISSING_BPM", "MISSING_KEY"],
+                },
+                {
+                    "artist": "Unbekannt",
+                    "title": "unknown take 1",
+                    "mix": "",
+                    "folder": "Musik/Unbekannt",
+                    "filename": "unknown take 1.wav",
+                    "flags": ["MISSING_BPM", "MISSING_KEY"],
+                },
+                {
+                    "artist": "Oliver Schories",
+                    "title": "Bengalo",
+                    "mix": "Original Mix",
+                    "folder": "Musik",
+                    "filename": "!!Oliver Schories - Bengalo (Original Mix).aiff",
+                    "flags": ["MISSING_BPM", "MISSING_KEY", "COMMERCIAL_EDM"],
+                },
+            ],
+        }
+
+    def test_counts_and_sorting(self):
+        report = measure_module.build_measure_list(self.pool(), title="Test")
+        self.assertEqual(report["total"], 3)
+        self.assertEqual(report["actionable"], 2)
+        self.assertEqual(report["unparsed"], 1)
+        self.assertEqual([t["artist"] for t in report["tracks"]], ["Guy J", "Oliver Schories", "Unbekannt"])
+        self.assertEqual([t["position"] for t in report["tracks"]], [1, 2, 3])
+        self.assertEqual(report["reasons"]["EDM-Verdacht"], 1)
+        self.assertEqual(report["folders"]["Musik"], 2)
+
+    def test_markdown(self):
+        markdown = measure_module.render_markdown(measure_module.build_measure_list(self.pool(), title="Test"))
+        self.assertIn("# Messliste — Test", markdown)
+        self.assertIn("Tracks gesamt: **3**", markdown)
+        self.assertIn("Mehrfach gelistete Dateien zusammengefasst: 2 (aus 5 Index-Zeilen)", markdown)
+        self.assertIn("| 1 | Guy J | Fixation | – | Musik | Key, BPM |", markdown)
+        self.assertIn("EDM-Verdacht", markdown)
+        self.assertIn("## Ablauf", markdown)
+
+    def test_limit(self):
+        report = measure_module.build_measure_list(self.pool(), title="Test")
+        markdown = measure_module.render_markdown(report, limit=2)
+        self.assertIn("## Tracks (2 von 3)", markdown)
+        self.assertIn("1 weitere Tracks nicht gelistet", markdown)
+
+    def test_cli_measure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pool_path = Path(directory) / "pool.json"
+            pool_path.write_text(json.dumps(self.pool()), encoding="utf-8")
+            target = Path(directory) / "messliste.md"
+            self.assertEqual(cli.main(["measure", "--pool", str(pool_path), "--out", str(target)]), 0)
+            text = target.read_text(encoding="utf-8")
+            self.assertIn("Fixation", text)
+
+    def test_reasons_helper(self):
+        self.assertEqual(
+            measure_module.track_reasons(
+                {"artist": "Guy J", "key": None, "bpm": None, "flags": ["MISSING_BPM", "MISSING_KEY"]}
+            ),
+            ["Key", "BPM"],
+        )
+        self.assertEqual(
+            measure_module.track_reasons({"artist": "Guy J", "key": "8A", "bpm": 124, "flags": []}), []
+        )
+        self.assertEqual(
+            measure_module.track_reasons(
+                {"artist": "Unbekannt", "key": "8A", "bpm": 124, "flags": []}
+            ),
+            ["Artist unklar"],
+        )
 
 
 class TestPlan(unittest.TestCase):

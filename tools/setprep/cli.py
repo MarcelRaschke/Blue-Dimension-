@@ -10,6 +10,7 @@ from typing import Any, Dict, Optional, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import measure as measure_module
 import plan as plan_module
 import pool as pool_module
 import trackids as trackids_module
@@ -80,6 +81,17 @@ def command_plan(args: argparse.Namespace) -> int:
     return 0
 
 
+def command_measure(args: argparse.Namespace) -> int:
+    pool = _load_json(Path(args.pool))
+    report = measure_module.build_measure_list(pool, title=args.title)
+    target = measure_module.write(report, Path(args.out), limit=args.limit)
+    print(
+        f"Messliste: {report['total']} Tracks, {report['actionable']} direkt messbar, "
+        f"{report['unparsed']} mit unklarem Artist -> {target}"
+    )
+    return 0
+
+
 def command_waveform(args: argparse.Namespace) -> int:
     pool = _load_json(Path(args.pool)) if args.pool else None
     index = waveform_module.export_directory(
@@ -146,6 +158,15 @@ def build_parser() -> argparse.ArgumentParser:
     plan_parser.add_argument("--event", default="Blue Dimension")
     plan_parser.add_argument("--date", default=None)
     plan_parser.set_defaults(func=command_plan)
+
+    measure_parser = subparsers.add_parser(
+        "measure", help="Messliste der Tracks ohne Key/BPM als Markdown erzeugen"
+    )
+    measure_parser.add_argument("--pool", required=True)
+    measure_parser.add_argument("--out", required=True, help="Zielpfad der Markdown-Datei")
+    measure_parser.add_argument("--title", default="Musik")
+    measure_parser.add_argument("--limit", type=int, default=None)
+    measure_parser.set_defaults(func=command_measure)
 
     waveform_parser = subparsers.add_parser("waveform", help="3-Band-Envelopes als JSON exportieren")
     waveform_parser.add_argument("--wav-dir", required=True)
