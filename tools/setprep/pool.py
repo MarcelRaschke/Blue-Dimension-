@@ -43,6 +43,8 @@ HEADER_ALIASES = {
     "isrc": ("isrc",),
     "released": ("releasedate", "date", "released", "release", "datum"),
     "purchase": ("purchasedate", "purchase", "added", "kaufdatum"),
+    "filename": ("filename", "dateiname", "file", "files"),
+    "folder": ("folderpath", "pfad", "path", "ordner", "verzeichnis"),
 }
 
 
@@ -98,6 +100,108 @@ def parse_bpm(raw: Any) -> Optional[float]:
         return None
     value = float(match.group(0).replace(",", "."))
     return value if 40.0 <= value <= 220.0 else None
+
+
+_EXTENSION_RE = re.compile(r"\.[A-Za-z0-9]{2,5}$")
+_SEPARATOR_RE = re.compile(r"^(?P<artist>.+?)\s+[-\u2013]\s+(?P<title>.+)$")
+_LEADING_NOISE_RE = re.compile(r"^[\s!+*#\-\u2013.\]]+")
+_PAREN_RE = re.compile(r"\s*\(([^()]*)\)\s*$")
+
+
+def parse_index_filename(filename: str) -> Tuple[str, str, str]:
+    """Artist, Titel und Mix aus einem Dateinamen wie 'Guy J - Fixation (Original Mix).aiff'."""
+    stem = _EXTENSION_RE.sub("", str(filename)).strip()
+    candidate = stem.replace("_", " ").strip()
+    match = _SEPARATOR_RE.match(candidate)
+    if match:
+        artist = _LEADING_NOISE_RE.sub("", match.group("artist")).strip()
+        title = match.group("title").strip()
+    else:
+        artist = ""
+        title = _LEADING_NOISE_RE.sub("", candidate).strip()
+    mix_match = _PAREN_RE.search(title)
+    mix = mix_match.group(1).strip() if mix_match else ""
+    if mix:
+        title = title[: mix_match.start()].strip()
+    return (artist or "Unbekannt", title or candidate, mix)
+
+
+def load_index(
+    path: Path,
+    excluded_genres: Iterable[str] = DEFAULT_EXCLUDED_GENRES,
+) -> List[Dict[str, Any]]:
+    """Liest einen Drive-/Library-Index (Dateiname, Ordner) ohne BPM/Key-Spalten."""
+    rows, fieldnames = _read_rows(path)
+    mapping = _build_header_map(fieldnames)
+    name_column = mapping.get("filename") or mapping.get("title")
+    if name_column is None:
+        raise ValueError(
+            f"Keine Dateinamen-Spalte in {path.name} erkannt (Header: {', '.join(fieldnames) or 'leer'})"
+        )
+    folder_column = mapping.get("folder")
+    excluded = {genre.lower() for genre in excluded_genres}
+    tracks: List[Dict[str, Any]] = []
+    seen = set()
+
+    for row in rows:
+        filename = (row.get(name_column, "") or "").strip()
+        if not filename:
+            continue
+        folder = (row.get(folder_column, "") or "").strip() if folder_column else ""
+        artist, title, mix = parse_index_filename(filename)
+        identifier = track_id(artist, title, mix)
+        if identifier in seen:
+            continue
+        seen.add(identifier)
+
+        flags = ["MISSING_BPM", "MISSING_KEY"]
+        if any(token in folder.lower() for token in excluded if token):
+            flags.append("COMMERCIAL_EDM")
+
+        tracks.append(
+            {
+                "id": identifier,
+                "title": title,
+                "artist": artist,
+                "mix": mix,
+                "label": "",
+                "genre": "",
+                "bpm": None,
+                "key_raw": "",
+                "key": None,
+                "duration_s": None,
+                "isrc": "",
+                "released": "",
+                "folder": folder,
+                "filename": filename,
+                "flags": flags,
+                "source": "new",
+            }
+        )
+    return tracks
+
+
+def build_pool_from_index(
+    csv_path: Path,
+    excluded_genres: Iterable[str] = DEFAULT_EXCLUDED_GENRES,
+    proven_ids: Optional[Iterable[str]] = None,
+) -> Dict[str, Any]:
+    tracks = load_index(csv_path, excluded_genres=excluded_genres)
+    proven_hits = mark_proven(tracks, proven_ids or [])
+    return {
+        "schema": SCHEMA,
+        "generated_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
+        "source": {
+            "kind": "index",
+            "file": csv_path.name,
+            "sha256": hashlib.sha256(csv_path.read_bytes()).hexdigest(),
+            "note": "Index ohne BPM/Key - Tracks sind im Plan gesperrt, bis die AI-Track-Analyse misst",
+        },
+        "excluded_genres": sorted({genre for genre in excluded_genres}),
+        "proven_hits": proven_hits,
+        "summary": summarize(tracks),
+        "tracks": tracks,
+    }
 
 
 def track_id(artist: str, title: str, mix: str = "") -> str:

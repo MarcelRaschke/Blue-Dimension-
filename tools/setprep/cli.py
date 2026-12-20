@@ -28,12 +28,19 @@ def _write(path: Path, content: str) -> Path:
 
 def command_pool(args: argparse.Namespace) -> int:
     proven = pool_module.proven_ids_from([Path(item) for item in args.proven])
-    payload = pool_module.build_pool(
-        Path(args.csv),
-        excluded_genres=args.exclude_genre,
-        proven_ids=proven,
-        drop_excluded=args.drop_excluded,
-    )
+    if args.index:
+        payload = pool_module.build_pool_from_index(
+            Path(args.index),
+            excluded_genres=args.exclude_genre,
+            proven_ids=proven,
+        )
+    else:
+        payload = pool_module.build_pool(
+            Path(args.csv),
+            excluded_genres=args.exclude_genre,
+            proven_ids=proven,
+            drop_excluded=args.drop_excluded,
+        )
     target = Path(args.out)
     pool_module.write_json(payload, target)
     summary = payload["summary"]
@@ -117,7 +124,9 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     pool_parser = subparsers.add_parser("pool", help="Beatport-CSV in normalisierten Pool wandeln")
-    pool_parser.add_argument("--csv", required=True)
+    source = pool_parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--csv", help="Beatport-/Rekordbox-CSV mit BPM/Key")
+    source.add_argument("--index", help="Drive-/Library-Index (Dateiname, Ordner) ohne BPM/Key")
     pool_parser.add_argument("--out", required=True)
     pool_parser.add_argument("--proven", nargs="*", default=[], help="Pool-JSONs oder ID-Listen bewaehrter Tracks")
     pool_parser.add_argument("--exclude-genre", nargs="*", default=list(pool_module.DEFAULT_EXCLUDED_GENRES))

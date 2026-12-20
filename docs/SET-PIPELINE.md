@@ -77,6 +77,20 @@ Ausgabe `pool.json` (`schema: djjj.pool.v1`) enthält je Track normalisierte Fel
 `--drop-excluded` entfernt Ausschluss-Tracks hart; ohne Flag werden sie markiert und im Plan als
 `excluded_from_plan` geführt (nie stillschweigend eingeplant).
 
+### Variante ohne BPM/Key: Drive-/Library-Index
+
+Liegt nur ein Datei-Index vor (z. B. `Musik.csv` aus dem Drive-Ordner `Musik`: `filename`, `folder_path`),
+importiert `--index` die Bibliothek und leitet Artist/Titel/Mix aus dem Dateinamen ab:
+
+```bash
+python3 tools/setprep/cli.py pool --index Musik.csv --out build/setprep/pool.json
+```
+
+- Präfix-Rauschen (`!!`, `!+!`, `_`) wird entfernt, Klammerzusätze werden zu `mix`
+- Jeder Track erhält `MISSING_BPM` und `MISSING_KEY`; der Plan bleibt dadurch bewusst leer und listet alle
+  Tracks unter `excluded_from_plan` – das ist die Messliste für die AI-Track-Analyse
+- Dateien ohne `Artist - Title`-Muster landen mit `artist: Unbekannt` in derselben Liste (manuell nachpflegen)
+
 ## Schritt 2: Set-Plan
 
 ```bash
@@ -160,6 +174,18 @@ Die Kanalnamen folgen dem bestehenden `ch_ai_*`-Schema, damit `particle_system.t
 der TD-Wrapper ist syntaxgeprüft, aber noch nicht auf dem Show-Rig verifiziert – erster Lauf
 gehört in die Generalprobe, nicht in die Sendung.
 
+## Waveform-Canvas (Browser-QC)
+
+`tools/setprep/web/waveform-canvas.html` ist eine eigenständige Seite (keine Abhängigkeiten, offline nutzbar):
+`*.bands.json` und optional `setplan.json` per Drag-and-drop hineinziehen.
+
+- drei Lanes Low/Mid/High mit gefüllter Envelope und Mittellinie
+- Transport mit Play/Pause, Scrub per Klick, Zeit- und Ø-Pegel-Anzeige
+- Set-Plan-Streifen mit Startzeit, DJ-Block, Key, BPM und Quelle je Slot (Phasenfarben)
+
+Damit lässt sich der Export vor der Sendung prüfen, ohne TouchDesigner zu starten:
+Öffnen mit `xdg-open tools/setprep/web/waveform-canvas.html` (oder im Browser), Dateien hineinziehen.
+
 ## Schritt 4: TrackIDs aus der Rekordbox-History
 
 ```bash
@@ -208,6 +234,9 @@ CI: `.github/workflows/setprep-validation.yml` (numpy gepinnt, `unittest`, `py_c
 - Kein Live-OSC-Feedback während des Sets (bewusst: Offline-JSON statt Echtzeit-FFT).
 - Ohne `--proven` startet jede Woche mit 100 % neuen Tracks; die 70/30-Quote braucht den Pool der
   Vorwoche.
+- Im Drive-Ordner `Musik` liegen keine belastbaren BPM/Key-Daten: `Musik.csv` hat diese Spalten nicht,
+  im Sheet `Musik Index 2026-11-27` sind sie leer, und `collection.nml` (Traktor) ist eine 2008er
+  Scratch-Sammlung ohne Key-Angaben. Deshalb: `--index` importieren, messen, dann `--csv` planen.
 - JSON-Envelopes sind groß (~472 KB/Track bei 30 fps); Ablage außerhalb des Repos, nicht committen.
 
 ## Nächste Schritte

@@ -161,6 +161,57 @@ class TestPool(unittest.TestCase):
         self.assertEqual(len(marked), 1)
 
 
+class TestIndexImport(unittest.TestCase):
+    def test_filename_parsing(self):
+        cases = [
+            ("Guy J - Fixation.wav", ("Guy J", "Fixation", "")),
+            ("!!Oliver Schories - Bengalo (Original Mix).aiff", ("Oliver Schories", "Bengalo", "Original Mix")),
+            ("!+! Tupel - The Matrix (Julius Jung Remix).aiff", ("Tupel", "The Matrix", "Julius Jung Remix")),
+            ("Stephan Bodzin vs Marc Romboy - Luna (Original Mix).mp3", ("Stephan Bodzin vs Marc Romboy", "Luna", "Original Mix")),
+            ("Oliver Schories_Bengalo_Dilby Remix.aiff", ("Unbekannt", "Oliver Schories Bengalo Dilby Remix", "")),
+        ]
+        for filename, expected in cases:
+            self.assertEqual(pool_module.parse_index_filename(filename), expected, filename)
+
+    def test_index_pool_flags_everything(self):
+        with tempfile.TemporaryDirectory() as directory:
+            index_path = Path(directory) / "Musik.csv"
+            rows = [
+                ("Guy J - Fixation.wav", "Musik/Deep"),
+                ("!!Oliver Schories - Bengalo (Original Mix).aiff", "Musik/Deep"),
+                ("Big Room Bomb - Festival Drop.wav", "Musik/Big Room"),
+                ("Guy J - Fixation.wav", "Musik/Deep"),
+            ]
+            content = "filename,folder_path\n" + "".join(f'"{name}","{folder}"\n' for name, folder in rows)
+            index_path.write_text(content, encoding="utf-8")
+            payload = pool_module.build_pool_from_index(index_path)
+        titles = [track["title"] for track in payload["tracks"]]
+        self.assertEqual(titles, ["Fixation", "Bengalo", "Festival Drop"])
+        self.assertEqual(payload["source"]["kind"], "index")
+        self.assertEqual(payload["summary"]["missing_bpm"], 3)
+        self.assertEqual(payload["summary"]["missing_key"], 3)
+        self.assertEqual(payload["summary"]["commercial_edm"], 1)
+
+    def test_index_pool_keeps_plan_empty(self):
+        with tempfile.TemporaryDirectory() as directory:
+            index_path = Path(directory) / "Musik.csv"
+            index_path.write_text('filename,folder_path\n"Guy J - Fixation.wav","Musik"\n', encoding="utf-8")
+            pool = pool_module.build_pool_from_index(index_path)
+        built = plan_module.build_plan(pool, duration_min=360)
+        self.assertEqual(built["ratio"]["slots_gesamt"], 0)
+        self.assertEqual(len(built["excluded_from_plan"]), 1)
+        self.assertTrue(built["warnings"])
+
+    def test_cli_index_mode(self):
+        with tempfile.TemporaryDirectory() as directory:
+            index_path = Path(directory) / "Musik.csv"
+            index_path.write_text('filename,folder_path\n"Guy J - Fixation.wav","Musik"\n', encoding="utf-8")
+            target = Path(directory) / "pool.json"
+            self.assertEqual(cli.main(["pool", "--index", str(index_path), "--out", str(target)]), 0)
+            payload = json.loads(target.read_text())
+            self.assertEqual(payload["tracks"][0]["artist"], "Guy J")
+
+
 class TestPlan(unittest.TestCase):
     def test_plan_structure_and_ratio(self):
         built = plan_module.build_plan(
