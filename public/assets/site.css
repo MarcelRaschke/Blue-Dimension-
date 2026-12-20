@@ -70,7 +70,36 @@ a:focus-visible { outline: 2px solid var(--neon-pink); outline-offset: 2px; }
 h1, h2 { line-height: 1.2; }
 h1 { color: var(--neon-pink); }
 
-.hero { margin-bottom: 2rem; }
+/* Das Backdrop-Bild selbst setzt das Template inline per image_url() (siehe
+   templates/index.php) statt hier im CSS: eine relative url() in einer
+   externen Stylesheet-Regel löst sonst gegen den Pfad von site.css auf statt
+   gegen die Seite, und scripts/test-site.php findet den Bild-Key nur im
+   PHP-Quellcode. */
+.hero {
+    position: relative;
+    margin-bottom: 2rem;
+    padding: 3rem 1.5rem 2.5rem;
+    border-radius: 12px;
+    text-align: center;
+}
+.hero h1 { margin: 0; }
+.hero p { margin: 0.75rem 0 0; }
+
+/* Der Chrom-Schriftzug hat einen eigenen dunkelblauen Flächenhintergrund ohne
+   Alpha-Kanal. screen-Blending lässt diese dunkle Fläche gegen das ähnlich
+   dunkle Backdrop verschwinden, sodass nur die hellen Chrom-Reflexe sichtbar
+   bleiben – ohne die Bilddatei selbst freizustellen. */
+.hero .brand-mark {
+    display: block;
+    margin: 1.75rem auto 0;
+    max-width: 420px;
+    width: 100%;
+    height: auto;
+    border-radius: 8px;
+    mix-blend-mode: screen;
+    filter: drop-shadow(0 0 28px rgba(46, 242, 255, 0.45));
+}
+
 .tagline { color: var(--neon-cyan); font-size: 1.1rem; }
 .muted { color: var(--muted); }
 
@@ -112,8 +141,6 @@ figure.art img {
     box-shadow: 0 0 24px rgba(46, 242, 255, 0.18);
 }
 figure.art figcaption { margin-top: 0.4rem; font-size: 0.9rem; color: var(--muted); }
-
-.hero figure.art { margin: 2rem 0 0; }
 
 .art-grid {
     display: grid;
