@@ -10,6 +10,7 @@ from typing import Any, Dict, Optional, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import analyze as analyze_module
 import measure as measure_module
 import plan as plan_module
 import pool as pool_module
@@ -78,6 +79,31 @@ def command_plan(args: argparse.Namespace) -> int:
         f"Neu-Anteil {built['ratio']['ist_neu']:.0%}, "
         f"Warnungen {len(built['warnings'])} -> {md_path}"
     )
+    return 0
+
+
+def command_analyze(args: argparse.Namespace) -> int:
+    pool = _load_json(Path(args.pool))
+    report = analyze_module.enrich_pool(
+        pool,
+        Path(args.audio_dir),
+        limit=args.limit,
+        min_bpm=args.min_bpm,
+        max_bpm=args.max_bpm,
+    )
+    pool_module.write_json(report, Path(args.out))
+    csv_path = analyze_module.write_enriched_csv(pool, report, Path(args.csv))
+    print(
+        f"Analyse: {report['measured']}/{report['matched']} gemessen, "
+        f"{len(report['failures'])} Fehler -> {args.out} + {csv_path}"
+    )
+    for failure in report["failures"]:
+        print(f"  ! {failure['file']}: {failure['error']}", file=sys.stderr)
+    for item in report["measurements"][: args.show]:
+        print(
+            f"  {item['artist']} - {item['title']}: {item['bpm']:.0f} BPM "
+            f"({item['bpm_confidence']:.2f}), {item['key']} ({item['key_camelot']})"
+        )
     return 0
 
 
@@ -158,6 +184,19 @@ def build_parser() -> argparse.ArgumentParser:
     plan_parser.add_argument("--event", default="Blue Dimension")
     plan_parser.add_argument("--date", default=None)
     plan_parser.set_defaults(func=command_plan)
+
+    analyze_parser = subparsers.add_parser(
+        "analyze", help="Key/BPM aus Audiodateien schaetzen und CSV anreichern"
+    )
+    analyze_parser.add_argument("--pool", required=True)
+    analyze_parser.add_argument("--audio-dir", required=True)
+    analyze_parser.add_argument("--out", required=True, help="JSON-Report der Messungen")
+    analyze_parser.add_argument("--csv", required=True, help="angereicherte CSV fuer pool --csv")
+    analyze_parser.add_argument("--limit", type=int, default=None)
+    analyze_parser.add_argument("--min-bpm", type=float, default=analyze_module.MIN_BPM)
+    analyze_parser.add_argument("--max-bpm", type=float, default=analyze_module.MAX_BPM)
+    analyze_parser.add_argument("--show", type=int, default=10)
+    analyze_parser.set_defaults(func=command_analyze)
 
     measure_parser = subparsers.add_parser(
         "measure", help="Messliste der Tracks ohne Key/BPM als Markdown erzeugen"

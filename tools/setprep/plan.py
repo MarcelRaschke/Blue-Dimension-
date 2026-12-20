@@ -236,6 +236,7 @@ def build_plan(
         )
 
     phase_plans: List[Dict[str, Any]] = []
+    used_ids: set = set()
     previous_track: Optional[Dict[str, Any]] = None
     previous_end_bpm: Optional[float] = None
     cursor_min = 0.0
@@ -249,11 +250,14 @@ def build_plan(
         candidates = [
             track
             for track in eligible
-            if low - bpm_tolerance <= float(track["bpm"]) <= high + bpm_tolerance
+            if track["id"] not in used_ids
+            and low - bpm_tolerance <= float(track["bpm"]) <= high + bpm_tolerance
         ]
         if len(candidates) < slots_target:
             widened = []
             for track in eligible:
+                if track["id"] in used_ids:
+                    continue
                 bpm = float(track["bpm"])
                 if low - 2 <= bpm <= high + 2:
                     if low <= bpm <= high:
@@ -298,7 +302,7 @@ def build_plan(
             phase_warnings.append(
                 f"Nur {len(ordered)} von {slots_target} Slots belegbar - Pool-Reserve pruefen."
             )
-        used_ids = {track["id"] for track in ordered}
+        used_ids.update(track["id"] for track in ordered)
 
         slot_length = window["length_min"] / max(len(ordered), 1)
         slots: List[Dict[str, Any]] = []
@@ -324,11 +328,7 @@ def build_plan(
         if ordered:
             previous_end_bpm = float(ordered[-1]["bpm"])
 
-        reserve = [
-            track
-            for track in candidates
-            if track["id"] not in used_ids
-        ]
+        reserve = [track for track in candidates if track["id"] not in used_ids]
         reserve.sort(key=lambda track: (track["bpm"], track["key"] or ""))
         phase_plans.append(
             {

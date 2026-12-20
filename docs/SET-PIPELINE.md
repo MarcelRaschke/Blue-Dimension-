@@ -107,6 +107,56 @@ Aktueller Stand aus dem Drive-Ordner `Musik` (`Musik.csv`, 1268 Index-Zeilen):
 [docs/set-prep/messliste-musik.md](set-prep/messliste-musik.md) — **1105 Tracks**, davon
 **685 direkt messbar**, **420** mit unklarem Artist, **163** Dubletten zusammengefasst.
 
+## Schritt 1c: Key/BPM messen (Audio → CSV)
+
+Liegt nur ein Datei-Index ohne Metadaten vor, schließt dieser Schritt die Lücke: Audio aus Drive ziehen,
+Key und BPM heuristisch schätzen, CSV anreichern, danach normal `pool --csv` und `plan`.
+
+```bash
+python3 tools/setprep/fetch_index.py --index Musik.csv --out-dir ~/pool-audio \
+    --pattern "\.(mp3|aiff?)$" --max-mb 16 --limit 12
+
+python3 tools/setprep/cli.py analyze \
+    --pool build/setprep/pool.json --audio-dir ~/pool-audio \
+    --out build/setprep/analysis.json --csv build/setprep/enriched.csv
+
+python3 tools/setprep/cli.py pool  --csv build/setprep/enriched.csv --out build/setprep/pool-m.json
+python3 tools/setprep/cli.py plan  --pool build/setprep/pool-m.json --out build/setprep/setplan --djs "Jesse Jay" "B2B Guest"
+```
+
+**Verfahren** (der in `AI-Track-Analyse-v1.md` spezifizierte heuristische Pfad, ohne LLM):
+
+| Schritt | Umsetzung |
+|---|---|
+| Audio-I/O | `soundfile` (libsndfile 1.2.2) → AIFF/AIF/MP3/FLAC/WAV, mono, 22 050 Hz, max. 180 s |
+| Key | STFT (2048, Hop 512) → Chromagramm 55–2000 Hz → Krumhansl-Kessler-Korrelation über 12 Rotationen × Dur/Moll → Camelot über `keys.py` |
+| BPM | Spektralfluss-Onset-Huellkurve → Comb-Filter über 50–300 BPM mit Phasensuche → oktavbewusste Summenbildung (1×, 2×, ½) → Auswahl im DJ-Fenster 100–150 |
+| Qualitätstor | `needs_review`, wenn `bpm_confidence < 0.3` oder `key_confidence < 0.15`; Spalte `Review=verify` in der CSV |
+
+**Referenzlauf** (12 Dateien geladen, 11 zugeordnet und gemessen, ~1,2 s je Track):
+
+| Track | BPM | Conf | Key | Prüfen |
+|---|---|---|---|---|
+| UNER, Coyu & Edu Imbernon – Mi Casa | 124 | 0,71 | D minor (7A) | – |
+| Prince – Cream (Mart & Dj Zhukovsky) | 120 | 0,65 | F major (7B) | – |
+| Yellow Bus Project – Venere Hope | 120 | 0,57 | C major (8B) | – |
+| Coldplay – Clocks (Mark Lower Remix) | 122 | 0,50 | F major (7B) | – |
+| Stephan Bodzin vs Marc Romboy – Hyperion | 125 | 0,48 | D minor (7A) | – |
+| Stephan Bodzin vs Marc Romboy – Callisto | 125 | 0,42 | F major (7B) | – |
+| Paji – Lacerta | 120 | 0,25 | C major (8B) | ja |
+| Unbekannt – 04 Na Gori | 123 | 0,23 | C major (8B) | ja |
+| Stephan Bodzin vs Marc Romboy – Ferdinand | 125 | 0,16 | C major (8B) | ja |
+| Stephan Bodzin vs Marc Romboy – Atlas | 100 | 0,12 | F major (7B) | ja (Oktavfehler) |
+| Ost & Kjex – Kaputt (Karmon Remix) | 140 | 0,01 | C major (8B) | ja (falsch) |
+
+Ergebnis im Plan: 9 eindeutige Slots aus 11 gemessenen Tracks, keine Doppelverwendung über Phasen,
+plus die Warnung „Nur 4 von 20 Slots belegbar" — die 1094 ungemessenen Tracks bleiben gesperrt.
+
+**Grenzen:** Synthapellas, Ambient-Intros und Tracks mit langen Break-Feldern liefern Oktavfehler
+(`Atlas`, `Kaputt`) — dafür ist das Qualitätstor da; solche Werte gehören manuell oder per
+CDJ-Metadaten überschrieben. Key-Werte sind nicht gegen eine Referenz geprüft. Der LLM-Pfad
+(llama.cpp) bleibt optional und ist hier nicht implementiert.
+
 ## Schritt 2: Set-Plan
 
 ```bash
@@ -250,6 +300,7 @@ CI: `.github/workflows/setprep-validation.yml` (numpy gepinnt, `unittest`, `py_c
 - Kein Live-OSC-Feedback während des Sets (bewusst: Offline-JSON statt Echtzeit-FFT).
 - Ohne `--proven` startet jede Woche mit 100 % neuen Tracks; die 70/30-Quote braucht den Pool der
   Vorwoche.
+- Die Heuristik ersetzt keine CDJ-Metadaten: bei niedriger Confidence messen oder manuell setzen.
 - Im Drive-Ordner `Musik` liegen keine belastbaren BPM/Key-Daten: `Musik.csv` hat diese Spalten nicht,
   im Sheet `Musik Index 2026-11-27` sind sie leer, und `collection.nml` (Traktor) ist eine 2008er
   Scratch-Sammlung ohne Key-Angaben. Deshalb: `--index` importieren, messen, dann `--csv` planen.

@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/setprep"))
 
 import cli
 import keys
+import analyze as analyze_module
 import measure as measure_module
 import plan as plan_module
 import player_core
@@ -222,6 +223,144 @@ class TestIndexImport(unittest.TestCase):
             self.assertEqual(payload["tracks"][0]["artist"], "Guy J")
 
 
+
+def synthesize(path: Path, notes, bpm, seconds=20.0, rate=22050):
+    """Erzeugt ein Testsignal: Akkord-/Tonfolge mit Huellkurve im Takt der BPM."""
+    import numpy as np
+
+    beat = 60.0 / bpm
+    length = int(rate * seconds)
+    signal = np.zeros(length, dtype=np.float32)
+    position = 0.0
+    index = 0
+    while position < seconds:
+        duration = beat
+        start = int(position * rate)
+        stop = min(length, start + int(duration * rate))
+        if stop <= start:
+            break
+        segment = np.arange(stop - start) / rate
+        envelope = np.exp(-segment * 4.0)
+        for midi in notes[index % len(notes)]:
+            frequency = 440.0 * 2 ** ((midi - 69) / 12.0)
+            wave_data = (
+                np.sin(2 * np.pi * frequency * segment)
+                + 0.4 * np.sin(2 * np.pi * frequency * 2 * segment)
+                + 0.2 * np.sin(2 * np.pi * frequency * 3 * segment)
+            )
+            signal[start:stop] += (wave_data * envelope).astype(np.float32)
+        position += duration
+        index += 1
+    peak = float(np.max(np.abs(signal))) or 1.0
+    signal = (signal / peak * 0.8).astype(np.float32)
+    import soundfile
+    soundfile.write(str(path), signal, rate)
+
+
+
+class TestAnalyze(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        try:
+            import soundfile  # noqa: F401
+            import numpy  # noqa: F401
+        except ImportError:
+            raise unittest.SkipTest("numpy/soundfile nicht installiert")
+
+    def test_bpm_from_beat_pulses(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "klick-128.wav"
+            synthesize(target, [[60, 64, 67]], 128.0, seconds=24.0)
+            result = analyze_module.analyze_file(target)
+        self.assertAlmostEqual(result["bpm"], 128.0, delta=1.5)
+        self.assertGreater(result["bpm_confidence"], 0.0)
+
+    def test_bpm_octave_correction_into_dj_window(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "klick-75.wav"
+            synthesize(target, [[60, 64, 67]], 75.0, seconds=24.0)
+            result = analyze_module.analyze_file(target)
+        self.assertLessEqual(result["bpm"], analyze_module.MAX_BPM)
+        self.assertGreaterEqual(result["bpm"], analyze_module.MIN_BPM)
+        self.assertAlmostEqual(result["bpm"], 150.0, delta=2.0)
+
+    def test_key_c_major(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "c-dur.wav"
+            synthesize(target, [[60, 64, 67]], 124.0, seconds=16.0)
+            result = analyze_module.analyze_file(target)
+        self.assertEqual(result["key"], "C major")
+        self.assertEqual(result["key_camelot"], "8B")
+
+    def test_key_a_minor(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "a-moll.wav"
+            synthesize(target, [[57, 60, 64]], 124.0, seconds=16.0)
+            result = analyze_module.analyze_file(target)
+        self.assertEqual(result["key"], "A minor")
+        self.assertEqual(result["key_camelot"], "8A")
+
+    def test_report_fields(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "report.wav"
+            synthesize(target, [[60, 64, 67]], 120.0, seconds=10.0)
+            result = analyze_module.analyze_file(target)
+        for field in ("bpm", "bpm_confidence", "key", "key_camelot", "key_confidence", "chroma", "method"):
+            self.assertIn(field, result)
+        self.assertEqual(len(result["chroma"]), 12)
+        self.assertIn("krumhansl", result["method"])
+
+    def test_silence_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "still.wav"
+            import soundfile
+            soundfile.write(str(target), [0.0] * 2000, 22050)
+            with self.assertRaises(ValueError):
+                analyze_module.analyze_file(target)
+
+    def test_enrich_pool_and_csv_roundtrip(self):
+        with tempfile.TemporaryDirectory() as directory:
+            audio = Path(directory) / "audio"
+            audio.mkdir()
+            synthesize(audio / "Guy J - Fixation.wav", [[57, 60, 64]], 124.0, seconds=16.0)
+            pool = {
+                "tracks": [
+                    {
+                        "id": pool_module.track_id("Guy J", "Fixation"),
+                        "artist": "Guy J",
+                        "title": "Fixation",
+                        "mix": "",
+                        "filename": "Guy J - Fixation.wav",
+                        "bpm": None,
+                        "key": None,
+                        "flags": ["MISSING_BPM", "MISSING_KEY"],
+                    }
+                ]
+            }
+            report = analyze_module.enrich_pool(pool, audio)
+            self.assertEqual(report["matched"], 1)
+            self.assertEqual(report["measured"], 1)
+            csv_path = analyze_module.write_enriched_csv(pool, report, Path(directory) / "enriched.csv")
+            rebuilt = pool_module.build_pool(csv_path)
+        track = rebuilt["tracks"][0]
+        self.assertEqual(track["key"], "8A")
+        self.assertAlmostEqual(track["bpm"], 124.0, delta=1.5)
+        self.assertNotIn("MISSING_KEY", track["flags"])
+
+    def test_find_audio_matches_index_filename(self):
+        with tempfile.TemporaryDirectory() as directory:
+            audio = Path(directory) / "audio"
+            audio.mkdir()
+            (audio / "Test - Track.aiff").write_bytes(b"")
+            pool = {
+                "tracks": [
+                    {"id": "x", "artist": "Test", "title": "Track", "mix": "", "filename": "Test - Track.aiff"}
+                ]
+            }
+            pairs = analyze_module.find_audio(pool, audio)
+        self.assertEqual(len(pairs), 1)
+        self.assertEqual(pairs[0][0]["id"], "x")
+
 class TestMeasureList(unittest.TestCase):
     def pool(self):
         return {
@@ -392,6 +531,31 @@ class TestPlan(unittest.TestCase):
         excluded_ids = {item["id"] for item in built["excluded_from_plan"]}
         self.assertIn("abc123", excluded_ids)
         self.assertIn("def456", excluded_ids)
+
+    def test_no_track_reused_across_phases(self):
+        pool = {"tracks": []}
+        for index in range(24):
+            pool["tracks"].append(
+                {
+                    "id": f"t{index}",
+                    "artist": "Pool",
+                    "title": f"Track {index}",
+                    "mix": "",
+                    "label": "",
+                    "genre": "Deep Tech",
+                    "bpm": 116.0 + (index % 4),
+                    "key_raw": "8A",
+                    "key": "8A",
+                    "duration_s": 360.0,
+                    "flags": [],
+                    "source": "new",
+                }
+            )
+        built = plan_module.build_plan(pool, duration_min=360)
+        ids = [slot["track"]["id"] for phase in built["phases"] for slot in phase["slots"]]
+        self.assertEqual(len(ids), len(set(ids)))
+        reserve_ids = [item["id"] for phase in built["phases"] for item in phase["reserve"]]
+        self.assertFalse(set(ids) & set(reserve_ids))
 
     def test_markdown_output(self):
         built = plan_module.build_plan(synthetic_pool(), duration_min=360)
