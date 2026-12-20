@@ -1,0 +1,266 @@
+"""Beatport-/CSV-Trackliste in einen normalisierten Set-Pool ueberfuehren."""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import io
+import json
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional, Tuple
+
+from keys import normalize_key
+
+SCHEMA = "djjj.pool.v1"
+
+DEFAULT_EXCLUDED_GENRES = (
+    "big room",
+    "edm",
+    "electro house",
+    "future house",
+    "slap house",
+    "hardstyle",
+    "hands up",
+    "hardcore",
+    "trap",
+    "dubstep",
+)
+
+HEADER_ALIASES = {
+    "title": (
+        "title", "track", "trackname", "tracktitle", "name", "song", "songtitle",
+        "titel", "bezeichnung",
+    ),
+    "artist": ("artist", "artists", "artistname", "interpret", "kuenstler"),
+    "mix": ("mix", "mixname", "version", "remix", "remixer", "edit"),
+    "bpm": ("bpm", "tempo", "beatsperminute"),
+    "key": ("key", "initialkey", "musicalkey", "tonart", "keytext"),
+    "genre": ("genre", "style", "stil", "subgenre"),
+    "label": ("label", "imprint", "publisher", "verlag"),
+    "duration": ("length", "duration", "tracklength", "time", "laenge", "dauer"),
+    "isrc": ("isrc",),
+    "released": ("releasedate", "date", "released", "release", "datum"),
+    "purchase": ("purchasedate", "purchase", "added", "kaufdatum"),
+}
+
+
+def _header_key(value: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", (value or "").lower())
+
+
+def _build_header_map(fieldnames: Iterable[str]) -> Dict[str, str]:
+    mapping: Dict[str, str] = {}
+    for name in fieldnames:
+        normalized = _header_key(name)
+        for target, aliases in HEADER_ALIASES.items():
+            if target in mapping:
+                continue
+            if normalized in {_header_key(alias) for alias in aliases}:
+                mapping[target] = name
+                break
+    return mapping
+
+
+def parse_duration(raw: Any) -> Optional[float]:
+    """Sekunden aus '6:12', '372', '372.5' oder ISO-8601 'PT6M12S'."""
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    iso = re.match(r"^PT(?:(?P<h>\d+)H)?(?:(?P<m>\d+)M)?(?:(?P<s>\d+(?:[.,]\d+)?)S)?$", text, re.I)
+    if iso and any(iso.groups()):
+        return (
+            float(iso.group("h") or 0) * 3600
+            + float(iso.group("m") or 0) * 60
+            + float((iso.group("s") or "0").replace(",", "."))
+        )
+    clock = re.match(r"^(?:(?P<h>\d+):)?(?P<m>\d{1,2}):(?P<s>\d{1,2}(?:[.,]\d+)?)$", text)
+    if clock:
+        return (
+            float(clock.group("h") or 0) * 3600
+            + float(clock.group("m")) * 60
+            + float(clock.group("s").replace(",", "."))
+        )
+    number = re.match(r"^\d+(?:[.,]\d+)?$", text)
+    if number:
+        return float(text.replace(",", "."))
+    return None
+
+
+def parse_bpm(raw: Any) -> Optional[float]:
+    if raw is None:
+        return None
+    match = re.search(r"\d+(?:[.,]\d+)?", str(raw))
+    if not match:
+        return None
+    value = float(match.group(0).replace(",", "."))
+    return value if 40.0 <= value <= 220.0 else None
+
+
+def track_id(artist: str, title: str, mix: str = "") -> str:
+    payload = "|".join(part.strip().lower() for part in (artist, title, mix or ""))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def display_title(track: Dict[str, Any]) -> str:
+    artist = track.get("artist") or "Unbekannt"
+    title = track.get("title") or "Unbenannt"
+    mix = track.get("mix") or ""
+    suffix = f" ({mix})" if mix else ""
+    return f"{artist} - {title}{suffix}"
+
+
+def _detect_delimiter(sample: str) -> str:
+    try:
+        return csv.Sniffer().sniff(sample, delimiters=",;\t").delimiter
+    except csv.Error:
+        counts = {",": sample.count(","), ";": sample.count(";"), "\t": sample.count("\t")}
+        return max(counts, key=lambda candidate: counts[candidate])
+
+
+def _read_rows(path: Path) -> Tuple[List[Dict[str, str]], List[str]]:
+    text = path.read_text(encoding="utf-8-sig", errors="replace")
+    delimiter = _detect_delimiter(text[:4096])
+    reader = csv.DictReader(io.StringIO(text), delimiter=delimiter)
+    rows = [dict(row) for row in reader]
+    return rows, list(reader.fieldnames or [])
+
+
+def load_csv(
+    path: Path,
+    excluded_genres: Iterable[str] = DEFAULT_EXCLUDED_GENRES,
+) -> List[Dict[str, Any]]:
+    """Liest eine Beatport-/Rekordbox-CSV und liefert normalisierte Tracks."""
+    rows, fieldnames = _read_rows(path)
+    mapping = _build_header_map(fieldnames)
+    if "title" not in mapping:
+        raise ValueError(
+            f"Keine Titel-Spalte in {path.name} erkannt (Header: {', '.join(fieldnames) or 'leer'})"
+        )
+    excluded = {genre.lower() for genre in excluded_genres}
+    tracks: List[Dict[str, Any]] = []
+    seen = set()
+
+    for row in rows:
+        title = (row.get(mapping.get("title", ""), "") or "").strip()
+        if not title:
+            continue
+        artist = (row.get(mapping.get("artist", ""), "") or "").strip()
+        mix = (row.get(mapping.get("mix", ""), "") or "").strip()
+        genre = (row.get(mapping.get("genre", ""), "") or "").strip()
+        key_raw = (row.get(mapping.get("key", ""), "") or "").strip()
+        bpm = parse_bpm(row.get(mapping.get("bpm", ""), ""))
+        duration = parse_duration(row.get(mapping.get("duration", ""), ""))
+        identifier = track_id(artist, title, mix)
+        if identifier in seen:
+            continue
+        seen.add(identifier)
+
+        flags: List[str] = []
+        if bpm is None:
+            flags.append("MISSING_BPM")
+        if normalize_key(key_raw) is None:
+            flags.append("MISSING_KEY")
+        if any(token in genre.lower() for token in excluded if token):
+            flags.append("COMMERCIAL_EDM")
+        if duration is None:
+            flags.append("MISSING_DURATION")
+
+        tracks.append(
+            {
+                "id": identifier,
+                "title": title,
+                "artist": artist or "Unbekannt",
+                "mix": mix,
+                "label": (row.get(mapping.get("label", ""), "") or "").strip(),
+                "genre": genre,
+                "bpm": bpm,
+                "key_raw": key_raw,
+                "key": normalize_key(key_raw),
+                "duration_s": duration,
+                "isrc": (row.get(mapping.get("isrc", ""), "") or "").strip(),
+                "released": (row.get(mapping.get("released", ""), "") or "").strip(),
+                "flags": flags,
+                "source": "new",
+            }
+        )
+    return tracks
+
+
+def mark_proven(tracks: List[Dict[str, Any]], proven_ids: Iterable[str]) -> int:
+    known = set(proven_ids)
+    hits = 0
+    for track in tracks:
+        if track["id"] in known:
+            track["source"] = "proven"
+            hits += 1
+    return hits
+
+
+def summarize(tracks: List[Dict[str, Any]]) -> Dict[str, Any]:
+    flagged = sum(1 for track in tracks if track["flags"])
+    return {
+        "tracks": len(tracks),
+        "flagged": flagged,
+        "missing_bpm": sum(1 for track in tracks if "MISSING_BPM" in track["flags"]),
+        "missing_key": sum(1 for track in tracks if "MISSING_KEY" in track["flags"]),
+        "commercial_edm": sum(1 for track in tracks if "COMMERCIAL_EDM" in track["flags"]),
+        "proven": sum(1 for track in tracks if track["source"] == "proven"),
+        "bpm_min": min((t["bpm"] for t in tracks if t["bpm"]), default=None),
+        "bpm_max": max((t["bpm"] for t in tracks if t["bpm"]), default=None),
+    }
+
+
+def build_pool(
+    csv_path: Path,
+    excluded_genres: Iterable[str] = DEFAULT_EXCLUDED_GENRES,
+    proven_ids: Optional[Iterable[str]] = None,
+    drop_excluded: bool = False,
+) -> Dict[str, Any]:
+    tracks = load_csv(csv_path, excluded_genres=excluded_genres)
+    if drop_excluded:
+        tracks = [track for track in tracks if "COMMERCIAL_EDM" not in track["flags"]]
+    proven_hits = mark_proven(tracks, proven_ids or [])
+    return {
+        "schema": SCHEMA,
+        "generated_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
+        "source": {
+            "file": csv_path.name,
+            "sha256": hashlib.sha256(csv_path.read_bytes()).hexdigest(),
+        },
+        "excluded_genres": sorted({genre for genre in excluded_genres}),
+        "proven_hits": proven_hits,
+        "summary": summarize(tracks),
+        "tracks": tracks,
+    }
+
+
+def write_json(payload: Any, target: Path) -> Path:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return target
+
+
+def read_json(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def proven_ids_from(paths: Iterable[Path]) -> List[str]:
+    """Sammelt Track-IDs aus Pool-JSONs oder reinen ID/Tracklisten."""
+    ids: List[str] = []
+    for path in paths:
+        if not path.exists():
+            continue
+        text = path.read_text(encoding="utf-8")
+        if path.suffix.lower() == ".json":
+            data = json.loads(text)
+            if isinstance(data, dict) and isinstance(data.get("tracks"), list):
+                ids.extend(track["id"] for track in data["tracks"] if track.get("id"))
+            elif isinstance(data, dict) and isinstance(data.get("plays"), list):
+                ids.extend(play["id"] for play in data["plays"] if play.get("id"))
+        else:
+            ids.extend(line.strip() for line in text.splitlines() if line.strip())
+    return ids

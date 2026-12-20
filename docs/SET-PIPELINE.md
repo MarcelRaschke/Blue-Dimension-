@@ -1,0 +1,219 @@
+# Set-Pipeline: B2B-Set, TrackIDs, 3-Band-Waveform
+
+**Status:** Produktionsreif (Tooling + Tests) | **Version:** 1.0 | **Modul:** `tools/setprep/`
+
+Die Set-Pipeline bereitet das wöchentliche 6h-B2B-Fenster (Blue Dimension, Do→Fr 00:00–06:00) vor,
+wertet nach der Sendung die TrackIDs aus und liefert die 3-Band-Wellenform für TouchDesigner.
+
+## Abgrenzung
+
+| Aufgabe | Werkzeug |
+|---|---|
+| Track-Pool aus Beatport-/Rekordbox-CSV normalisieren | `cli.py pool` |
+| Phasen-Dramaturgie, 70/30-Regel, Key/BPM-Prüfung | `cli.py plan` |
+| TrackIDs nach der Sendung aus Rekordbox-History | `cli.py trackids` |
+| 3-Band-Envelopes (Low/Mid/High) für TouchDesigner | `cli.py waveform` |
+| Key/BPM **messen** (statt aus der Liste übernehmen) | Phase 4A AI-Track-Analyse, `phase-4-tox/osc_bridge.py` |
+
+Die Pipeline erfindet keine Tracks und misst kein Key/BPM. Sie übernimmt die Metadaten der Liste,
+markiert Lücken und verweigert Kern-Slots ohne verifizierte Key/BPM-Daten (siehe `excluded_from_plan`).
+
+## Pipeline
+
+```mermaid
+flowchart LR
+    A[Beatport / Rekordbox CSV] -->|cli.py pool| B[pool.json]
+    H[Bewaehrt-Pools vergangener Sendungen] -->|--proven| B
+    B -->|cli.py plan| C[setplan.json]
+    B -->|cli.py plan| D[setplan.md]
+    W[WAV je Track] -->|cli.py waveform| E[index.json]
+    W -->|cli.py waveform| F[track.bands.json]
+    F -->|player_core / BandPlayer DAT| G[TouchDesigner CHOPs ch_low / ch_mid / ch_high / ch_rms]
+    R[Rekordbox History XML] -->|cli.py trackids| I[trackids.json]
+    R -->|cli.py trackids| J[tracklist.md]
+    C -->|--plan| I
+```
+
+## Voraussetzungen
+
+```bash
+python3 -m pip install -r requirements-setprep.txt
+```
+
+- Python 3.10+
+- `numpy` (nur für `waveform`; `pool`, `plan`, `trackids` laufen stdlib-only)
+- `defusedxml` (optional; `trackids` fällt sonst auf `xml.etree` zurück)
+- WAV als PCM (8/16/24/32 Bit). MP3/AIFF vorher konvertieren:
+  `ffmpeg -i track.mp3 -ac 1 -ar 44100 track.wav`
+
+## Schritt 1: Track-Pool
+
+```bash
+python3 tools/setprep/cli.py pool \
+  --csv ~/beatport-2026-12-17.csv \
+  --out build/setprep/pool.json \
+  --proven build/setprep/pool-2026-12-10.json
+```
+
+Spaltenerkennung ist tolerant (Beatport, Rekordbox-Export, deutsche Header, `,`/`;`/Tab):
+
+| Zielfeld | erkannte Header (Auszug) |
+|---|---|
+| `title` | Track Name, Title, Track, Titel, Song |
+| `artist` | Artist, Artists, Interpret |
+| `bpm` | BPM, Tempo |
+| `key` | Key, Initial Key, Tonality, Tonart |
+| `genre` | Genre, Style |
+| `length` | Length, Duration, Laenge |
+| `label`, `isrc`, `released` | Label/Imprint, ISRC, Release Date |
+
+Ausgabe `pool.json` (`schema: djjj.pool.v1`) enthält je Track normalisierte Felder plus `flags`:
+
+- `MISSING_BPM`, `MISSING_KEY`, `MISSING_DURATION` – Datenlücke, Track bleibt aus Kern-Slots
+- `COMMERCIAL_EDM` – Ausschluss-Treffer gegen `--exclude-genre` (Default: big room, edm,
+  electro house, future house, slap house, hardstyle, hands up, hardcore, trap, dubstep)
+- `source: proven|new` – gesetzt über `--proven` (Pool-JSON oder ID-Liste)
+
+`--drop-excluded` entfernt Ausschluss-Tracks hart; ohne Flag werden sie markiert und im Plan als
+`excluded_from_plan` geführt (nie stillschweigend eingeplant).
+
+## Schritt 2: Set-Plan
+
+```bash
+python3 tools/setprep/cli.py plan \
+  --pool build/setprep/pool.json \
+  --out build/setprep/setplan \
+  --duration 360 --start 00:00 \
+  --djs "Jesse Jay" "B2B Guest" --block 90 \
+  --event "Blue Dimension KW 51"
+```
+
+Erzeugt `setplan.json` (`djjj.setplan.v1`) und `setplan.md`.
+
+**Dramaturgie** (anteilig auf jede Slot-Dauer übertragen):
+
+| Phase | Fenster (6h) | BPM | Charakter |
+|---|---|---|---|
+| Organic House | 00:00–02:00 | 115–120 | warme Texturen, akustische Instrumente, World-Samples |
+| Deep-Tech & Funky-Groovy | 02:00–04:00 | 122–126 | hypnotische Synth-Lines, Dub-Einflüsse |
+| Minimal & Progressive | 04:00–06:00 | 124–128 | Sub-Bässe, Micro-Grooves |
+
+**Regeln, die der Generator durchsetzt:**
+
+1. 70 % neu / 30 % bewährt – Quote je Phase; Unterschreitung erzeugt eine Warnung, keine stille Abweichung.
+2. BPM-monotone Kette je Phase (`CHAIN_BPM_HORIZON`, `CHAIN_BPM_WEIGHT`), Key als Tie-Break
+   (`CHAIN_KEY_WEIGHT`) – Ergebnis: keine BPM-Rückwärtssprünge innerhalb einer Phase.
+3. Key-Abstand je Übergang über Camelot (`keys.harmonic_distance`): 0 = identisch, 1 = kompatibel,
+   > 1 wird als `Key-Abstand n (Quelle -> Ziel): Zwischentrack <Zonen>` markiert.
+4. BPM-Sprung > 2 wird an der Slot-Zeile und als Phasenwarnung ausgewiesen.
+5. BPM-Fenster zu klein → Ausnahme-Tracks aus ±2 BPM werden mit `window_exception: true` und
+   Warnung eingeplant, nie unbemerkt.
+6. Tracks ohne Key/BPM oder mit EDM-Ausschluss landen in `excluded_from_plan`.
+7. Pool-Reserve: bis zu 8 Alternativen je Phase (`reserve`), für spontane Lesungen des Floors.
+
+B2B-Zuordnung: Blöcke à `--block` Minuten alternierend über `--djs`; dramaturgisch läuft die
+BPM-/Phasen-Kurve durchgehend weiter, statt pro DJ neu zu starten.
+
+## Schritt 3: 3-Band-Waveform für TouchDesigner
+
+```bash
+python3 tools/setprep/cli.py waveform \
+  --wav-dir ~/pool-wav \
+  --out-dir ~/djjj/bands \
+  --pool build/setprep/pool.json \
+  --fps 30
+```
+
+- Bänder: `low` 20–200 Hz, `mid` 200–2000 Hz, `high` 2000–16000 Hz (Hann-Fenster, `n_fft=2048`,
+  Bandenergie über Parseval-Summe, dB-Normierung `db_floor=-60 … db_ceiling=0` → 0..1)
+- Ausgabe je Track: `<slug>[-<track_id>].bands.json` (`schema: djjj.bands.v1`) mit
+  `bands.low/mid/high`, `rms` (je 0..1), `db` (Rohwerte), `analysis` (fps, hop, n_fft, Bandkanten)
+- `index.json` (`djjj.bands.index.v1`) mappt Datei → `track_id`, `frames`, `sha256`
+- Track-Zuordnung per Dateiname (`Artist - Title`), Ähnlichkeitsschwelle 0.82
+
+Messwerte auf dem Referenzlauf (6-Minuten-Track, 44.1 kHz stereo, 30 fps):
+
+| Kennzahl | Wert |
+|---|---|
+| Rechenzeit | ~0.7 s pro 6-Minuten-Track (numpy) |
+| Frames | 10 799 bei 360 s / 30 fps |
+| JSON-Größe | ~472 KB pro Track (~38 MB für 80 Slots) |
+| Bandtrennung | Testsignal 60/700/4000 Hz landet zu 100 % im erwarteten Band |
+
+Die Envelopes sind damit offline, sample-genau und ohne Audio-Roundtrip in der Show abspielbar –
+kein FFT-Jitter, keine Latenzabhängigkeit während des Sets.
+
+### TouchDesigner
+
+1. Text DAT anlegen, Inhalt aus `tools/setprep/touchdesigner/band_player_dat.py` einfügen.
+2. `SETPREP_PATH` im DAT auf den Pfad `…/tools/setprep` setzen (gleiche Maschine wie der Export).
+3. CHOP `chop_bands` anlegen; der DAT erzeugt `ch_low`, `ch_mid`, `ch_high`, `ch_rms`, `ch_bands_playhead`.
+4. Execute DAT: `onFrameStart` → `op('band_player').module.BandPlayer(me.parent()).onFrameStart(frame)`.
+5. Optional OSC: `/djjj/bands/load s`, `/djjj/bands/play f`, `/djjj/bands/stop`, `/djjj/bands/seek f`
+   (Adressschema analog zu `/djjj/ai/*` in `phase-4-tox/osc_bridge.py`).
+
+Die Kanalnamen folgen dem bestehenden `ch_ai_*`-Schema, damit `particle_system.tox` und
+`volumetric_renderer.tox` die Bänder ohne Umbau als Uniforms konsumieren können
+(siehe `DJJJ-TOX-Prototype-Build-Guide.md`).
+
+**Status:** `player_core` (Laden, Interpolation, Clamping, Ducking-Trigger) ist unit-getestet;
+der TD-Wrapper ist syntaxgeprüft, aber noch nicht auf dem Show-Rig verifiziert – erster Lauf
+gehört in die Generalprobe, nicht in die Sendung.
+
+## Schritt 4: TrackIDs aus der Rekordbox-History
+
+```bash
+python3 tools/setprep/cli.py trackids \
+  --history ~/rekordbox/history-2026-12-17.xml \
+  --pool build/setprep/pool.json \
+  --plan build/setprep/setplan.json \
+  --out build/setprep/trackids \
+  --title "Blue Dimension KW 51 - Tracklist"
+```
+
+- Quellen: Rekordbox-XML (`COLLECTION` + `HISTORY`-Knoten, Session-Filter via `--session`),
+  alternativ Text-Tracklist (`Artist - Title`, auch mit `1.` oder `[00:00]`-Präfix)
+- Matching: exakte Track-ID, sonst Ähnlichkeit ≥ `--threshold` (Default 0.86, `difflib`)
+- Ausgabe `trackids.json` (`djjj.trackids.v1`) mit `plays`, `unknown`, `stats` und – bei `--plan` –
+  `plan_deviation` (geplant/nicht gespielt, spontan zusätzlich, Positionstreffer)
+- Ausgabe `trackids.md` als finale Tracklist für Archiv-Seite und SoundCloud-Upload
+  (Anschluss: Skill `sendungs-nachbereitung`)
+
+## Testplan
+
+```bash
+python3 -m unittest discover -s tests/setprep -v
+python3 -m py_compile tools/setprep/touchdesigner/band_player_dat.py
+```
+
+Abgedeckt (25 Tests):
+
+| Bereich | Fälle |
+|---|---|
+| `keys` | Beatport-/Camelot-Schreibweisen, Enharmonik, Distanz 0/1/n, unbekannt |
+| `pool` | Header-Aliase, `;`-Trennung, deutsches Header-Set, Dauer-Formate, Dedupe, Flags, `--proven` |
+| `plan` | Phasenfenster, 60-Slot-Vollbelegung, 70/30-Quote, B2B-Wechsel, BPM-Fenster inkl. Ausnahme-Markierung, EDM-/Lücken-Ausschluss, Markdown-Render |
+| `waveform` | Bandtrennung 80/1000/5000 Hz, Export + Index, `fps`-Validierung |
+| `player_core` | Schema-Validierung, Interpolation, Clamping, Ducking, Beschreibung |
+| `trackids` | History-Parse, Session-Filter, Matching/Unbekannt, Plan-Abweichung, Text-Tracklist |
+| `cli` | End-to-End `pool` → `plan` und `trackids` |
+
+CI: `.github/workflows/setprep-validation.yml` (numpy gepinnt, `unittest`, `py_compile`).
+
+## Bekannte Grenzen
+
+- Nur PCM-WAV als Waveform-Eingabe (MP3/AIFF vorher mit ffmpeg konvertieren).
+- Key/BPM werden aus der Liste übernommen, nicht aus dem Audio gemessen – Lücken markiert das Tool,
+  beheben muss sie die AI-Track-Analyse.
+- Kein Live-OSC-Feedback während des Sets (bewusst: Offline-JSON statt Echtzeit-FFT).
+- Ohne `--proven` startet jede Woche mit 100 % neuen Tracks; die 70/30-Quote braucht den Pool der
+  Vorwoche.
+- JSON-Envelopes sind groß (~472 KB/Track bei 30 fps); Ablage außerhalb des Repos, nicht committen.
+
+## Nächste Schritte
+
+1. Beatport-CSV der aktuellen Woche einspielen und `pool.json` prüfen (Flags-Quote).
+2. Pool der Vorwoche als `--proven` setzen, damit die 70/30-Regel greift.
+3. Fehlende Key/BPM über die AI-Track-Analyse nachmessen, Pool neu bauen.
+4. WAVs der Slot-Tracks exportieren, Envelopes erzeugen, im TOX gegen den Generalproben-Mitschnitt prüfen.
+5. TrackID-History nach der Sendung auswerten und `trackids.md` an `sendungs-nachbereitung` übergeben.
