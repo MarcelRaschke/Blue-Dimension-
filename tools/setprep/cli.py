@@ -11,6 +11,7 @@ from typing import Any, Dict, Optional, Sequence
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import analyze as analyze_module
+import delta as delta_module
 import measure as measure_module
 import plan as plan_module
 import pool as pool_module
@@ -107,6 +108,43 @@ def command_analyze(args: argparse.Namespace) -> int:
     return 0
 
 
+def command_delta(args: argparse.Namespace) -> int:
+    pool = _load_json(Path(args.pool))
+    if args.index:
+        fetched = delta_module.fetch_missing(
+            pool, Path(args.index), Path(args.audio_dir), batch=args.fetch_batch, pattern=args.pattern
+        )
+        print(
+            f"Fetch: {fetched['downloaded']} geladen, {fetched['failed']} Fehler, "
+            f"{fetched['skipped']} übersprungen"
+        )
+
+    def progress(record: Dict[str, Any]) -> None:
+        print(
+            f"  + {record['artist']} - {record['title']}: {record['bpm']:.0f} BPM "
+            f"({record['bpm_confidence']:.2f}), {record['key_camelot']}"
+            + ("  [review]" if record.get("needs_review") else "")
+        )
+
+    report = delta_module.run_delta(
+        pool,
+        Path(args.audio_dir),
+        Path(args.cache),
+        limit=args.limit,
+        force=args.force,
+        min_bpm=args.min_bpm,
+        max_bpm=args.max_bpm,
+        progress=progress,
+    )
+    pool_module.write_json(report, Path(args.out))
+    csv_path = analyze_module.write_enriched_csv(pool, report, Path(args.csv))
+    print(delta_module.summary_line(report))
+    print(f"-> {args.out} + {csv_path}")
+    for failure in report["failures"]:
+        print(f"  ! {failure['file']}: {failure['error']}", file=sys.stderr)
+    return 0
+
+
 def command_measure(args: argparse.Namespace) -> int:
     pool = _load_json(Path(args.pool))
     report = measure_module.build_measure_list(pool, title=args.title)
@@ -197,6 +235,23 @@ def build_parser() -> argparse.ArgumentParser:
     analyze_parser.add_argument("--max-bpm", type=float, default=analyze_module.MAX_BPM)
     analyze_parser.add_argument("--show", type=int, default=10)
     analyze_parser.set_defaults(func=command_analyze)
+
+    delta_parser = subparsers.add_parser(
+        "delta", help="nur ungemessene Tracks messen, mit Cache und Fortsetzung"
+    )
+    delta_parser.add_argument("--pool", required=True)
+    delta_parser.add_argument("--audio-dir", required=True)
+    delta_parser.add_argument("--cache", required=True, help="JSONL-Cache der Messungen")
+    delta_parser.add_argument("--out", required=True, help="JSON-Report dieses Laufs")
+    delta_parser.add_argument("--csv", required=True, help="angereicherte CSV für pool --csv")
+    delta_parser.add_argument("--limit", type=int, default=None, help="max. neue Messungen in diesem Lauf")
+    delta_parser.add_argument("--force", action="store_true", help="Cache ignorieren und neu messen")
+    delta_parser.add_argument("--min-bpm", type=float, default=analyze_module.MIN_BPM)
+    delta_parser.add_argument("--max-bpm", type=float, default=analyze_module.MAX_BPM)
+    delta_parser.add_argument("--index", default=None, help="optional: fehlendes Audio vorher laden")
+    delta_parser.add_argument("--fetch-batch", type=int, default=None)
+    delta_parser.add_argument("--pattern", default=None, help="Regex für den Audio-Download")
+    delta_parser.set_defaults(func=command_delta)
 
     measure_parser = subparsers.add_parser(
         "measure", help="Messliste der Tracks ohne Key/BPM als Markdown erzeugen"

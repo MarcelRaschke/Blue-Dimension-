@@ -13,6 +13,7 @@ TrackIDs aus der Rekordbox-History auswerten.
 | `player_core.py` | Laden/Interpolieren/Clamping der Envelopes (stdlib, getestet) |
 | `analyze.py` | Key/BPM-Heuristik (Chromagramm + Comb-Filter), CSV-Anreicherung, Qualitätstor |
 | `fetch_index.py` | Audio aus einem Drive-/Library-Index laden (link-freigegebene Dateien) |
+| `delta.py` | Delta-Messung mit JSONL-Cache, Fingerprints, `--limit`-Fortsetzung und Auto-Fetch |
 | `measure.py` | Messliste (Markdown) der Tracks ohne Key/BPM, sortiert und mit Ordnerverteilung |
 | `trackids.py` | Rekordbox-History/Text-Tracklist, Matching, Plan-Abweichung |
 | `touchdesigner/band_player_dat.py` | TD Text DAT: Envelopes auf CHOP-Kanaele |

@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/setprep"))
 import cli
 import keys
 import analyze as analyze_module
+import delta as delta_module
 import measure as measure_module
 import plan as plan_module
 import player_core
@@ -360,6 +361,140 @@ class TestAnalyze(unittest.TestCase):
             pairs = analyze_module.find_audio(pool, audio)
         self.assertEqual(len(pairs), 1)
         self.assertEqual(pairs[0][0]["id"], "x")
+
+class TestDeltaMeasurement(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        try:
+            import soundfile  # noqa: F401
+            import numpy  # noqa: F401
+        except ImportError:
+            raise unittest.SkipTest("numpy/soundfile nicht installiert")
+
+    def build(self, directory: Path, names, seconds=16.0):
+        audio = Path(directory) / "audio"
+        audio.mkdir(parents=True, exist_ok=True)
+        tracks = []
+        for index, name in enumerate(names):
+            filename = f"{name}.wav"
+            synthesize(audio / filename, [[57, 60, 64]], 124.0, seconds=seconds)
+            tracks.append(
+                {
+                    "id": pool_module.track_id(name, "Track"),
+                    "artist": name,
+                    "title": "Track",
+                    "mix": "",
+                    "filename": filename,
+                    "bpm": None,
+                    "key": None,
+                    "flags": ["MISSING_BPM", "MISSING_KEY"],
+                }
+            )
+        return {"tracks": tracks}, audio
+
+    def test_cache_roundtrip_and_truncated_line(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cache_path = Path(directory) / "cache.jsonl"
+            cache = delta_module.MeasurementCache(cache_path)
+            cache.add({"track_id": "a", "fingerprint": "f1", "bpm": 124.0})
+            cache.add({"track_id": "b", "fingerprint": "f2", "bpm": 120.0})
+            with cache_path.open("a", encoding="utf-8") as handle:
+                handle.write('{"track_id": "c", "fingerpri\n')
+            reloaded = delta_module.MeasurementCache(cache_path).load()
+            self.assertEqual(len(reloaded), 2)
+            self.assertEqual(reloaded.get("a", "f1")["bpm"], 124.0)
+            self.assertIsNone(reloaded.get("a", "other"))
+
+    def test_second_run_uses_cache(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pool, audio = self.build(Path(directory), ["Alpha", "Beta"])
+            cache = Path(directory) / "cache.jsonl"
+            first = delta_module.run_delta(pool, audio, cache)
+            second = delta_module.run_delta(pool, audio, cache)
+        self.assertEqual(first["measured_now"], 2)
+        self.assertEqual(first["skipped_cached"], 0)
+        self.assertEqual(second["measured_now"], 0)
+        self.assertEqual(second["skipped_cached"], 2)
+        self.assertEqual(second["cache_entries"], 2)
+
+    def test_limit_resumes_where_it_stopped(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pool, audio = self.build(Path(directory), ["Alpha", "Beta", "Gamma"])
+            cache = Path(directory) / "cache.jsonl"
+            first = delta_module.run_delta(pool, audio, cache, limit=1)
+            second = delta_module.run_delta(pool, audio, cache, limit=1)
+            third = delta_module.run_delta(pool, audio, cache)
+        self.assertEqual(first["measured_now"], 1)
+        self.assertEqual(second["measured_now"], 1)
+        self.assertEqual(second["skipped_cached"], 1)
+        self.assertEqual(third["measured_now"], 1)
+        self.assertEqual(third["cache_entries"], 3)
+
+    def test_force_and_changed_file_remeasure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pool, audio = self.build(Path(directory), ["Alpha"])
+            cache = Path(directory) / "cache.jsonl"
+            delta_module.run_delta(pool, audio, cache)
+            forced = delta_module.run_delta(pool, audio, cache, force=True)
+            synthesize(audio / "Alpha.wav", [[60, 64, 67]], 128.0, seconds=20.0)
+            changed = delta_module.run_delta(pool, audio, cache)
+        self.assertEqual(forced["measured_now"], 1)
+        self.assertEqual(changed["measured_now"], 1)
+
+    def test_missing_audio_reported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pool, audio = self.build(Path(directory), ["Alpha"])
+            pool["tracks"].append(
+                {"id": "ghost", "artist": "Ghost", "title": "None", "mix": "", "filename": "Ghost - None.wav",
+                 "bpm": None, "key": None, "flags": ["MISSING_BPM"]}
+            )
+            cache = Path(directory) / "cache.jsonl"
+            report = delta_module.run_delta(pool, audio, cache)
+        self.assertEqual(report["with_audio_missing"], 1)
+        self.assertEqual(report["missing_audio"][0]["track_id"], "ghost")
+
+    def test_enriched_csv_from_cache(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pool, audio = self.build(Path(directory), ["Alpha"])
+            cache = Path(directory) / "cache.jsonl"
+            report = delta_module.run_delta(pool, audio, cache)
+            csv_path = analyze_module.write_enriched_csv(pool, report, Path(directory) / "enriched.csv")
+            rebuilt = pool_module.build_pool(csv_path)
+        self.assertEqual(rebuilt["tracks"][0]["key"], "8A")
+        self.assertAlmostEqual(rebuilt["tracks"][0]["bpm"], 124.0, delta=1.5)
+
+    def test_cli_delta_end_to_end(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pool, audio = self.build(Path(directory), ["Alpha"])
+            pool_path = Path(directory) / "pool.json"
+            pool_path.write_text(json.dumps(pool), encoding="utf-8")
+            out = Path(directory) / "delta.json"
+            csv_path = Path(directory) / "enriched.csv"
+            self.assertEqual(
+                cli.main(
+                    [
+                        "delta",
+                        "--pool", str(pool_path),
+                        "--audio-dir", str(audio),
+                        "--cache", str(Path(directory) / "cache.jsonl"),
+                        "--out", str(out),
+                        "--csv", str(csv_path),
+                    ]
+                ),
+                0,
+            )
+            report = json.loads(out.read_text())
+            self.assertEqual(report["measured_now"], 1)
+            self.assertTrue(csv_path.exists())
+
+    def test_summary_line(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pool, audio = self.build(Path(directory), ["Alpha"])
+            report = delta_module.run_delta(pool, audio, Path(directory) / "cache.jsonl")
+        line = delta_module.summary_line(report)
+        self.assertIn("1 neu gemessen", line)
+        self.assertIn("Cache 1 Einträge", line)
+
 
 class TestMeasureList(unittest.TestCase):
     def pool(self):

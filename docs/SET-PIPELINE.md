@@ -157,6 +157,41 @@ plus die Warnung „Nur 4 von 20 Slots belegbar" — die 1094 ungemessenen Track
 CDJ-Metadaten überschrieben. Key-Werte sind nicht gegen eine Referenz geprüft. Der LLM-Pfad
 (llama.cpp) bleibt optional und ist hier nicht implementiert.
 
+## Schritt 1d: Delta-Messung (Cache, Fortsetzung, Nachladen)
+
+Fuer den laufenden Betrieb: nur messen, was noch nicht gemessen ist, jederzeit abbrechbar.
+
+```bash
+python3 tools/setprep/cli.py delta \
+  --pool build/setprep/pool.json --audio-dir ~/pool-audio \
+  --cache build/setprep/measurements.jsonl \
+  --out build/setprep/delta.json --csv build/setprep/enriched.csv \
+  --index Musik.csv --fetch-batch 20 --pattern "\.(mp3|aiff?)$" \
+  --limit 20
+```
+
+| Baustein | Verhalten |
+|---|---|
+| Cache | Append-only JSONL (`djjj.measurements.v1`): jede Messung wird sofort geschrieben und ist nach Absturz/Abbruch nutzbar; defekte Zeilen werden ignoriert |
+| Fingerprint | `sha256(name:size:mtime)` je Audiodatei — geaenderte oder ersetzte Dateien werden neu gemessen, unveraenderte nicht |
+| `--limit N` | Budget je Lauf; der naechste Lauf setzt dort fort, wo dieser aufgehoert hat |
+| `--force` | Cache ignorieren, alles neu messen |
+| `--index` | fehlendes Audio vor der Messung laden (vorhandene Dateien uebersprungen, partieller Download ueber `.part` + Rename) |
+| Report | `measured_now`, `skipped_cached`, `with_audio_missing`, `failures`, `review` plus Liste der Tracks ohne Audio |
+| Ergebnis-CSV | wird aus dem **gesamten** Cache geschrieben, nicht nur aus dem letzten Lauf |
+
+**Nachweis am echten Pool** (1105 Tracks, 11 Dateien im Ordner):
+
+| Lauf | Aktion | Ergebnis |
+|---|---|---|
+| 1 | ohne Cache | 11 neu gemessen, 1094 ohne Audio, Cache 11 |
+| 2 | identisch | 0 neu, 11 aus Cache |
+| 3–5 | `--limit 3` dreimal | 3 / 3 / 3 neu, Cache 3 → 6 → 9, keine Doppelmessung |
+| 6 | `--index --fetch-batch 2` | 2 AIFF nachgeladen, genau 2 neu gemessen (Beije 122 BPM 0,60; 3rd Eye 112 BPM 0,20 `review`), 11 aus Cache |
+
+Empfehlung fuer die woechentliche Routine: `--index` + `--fetch-batch 20` + `--limit 20` einmal pro Woche,
+danach `pool --csv` und `plan` neu bauen.
+
 ## Schritt 2: Set-Plan
 
 ```bash
