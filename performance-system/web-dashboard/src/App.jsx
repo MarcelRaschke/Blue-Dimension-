@@ -5,6 +5,7 @@ import CDJMetadata from './components/CDJMetadata';
 import SystemHealth from './components/SystemHealth';
 import Analytics from './components/Analytics';
 import ShowControls from './components/ShowControls';
+import ArchiveStats from './components/ArchiveStats';
 
 export default function App() {
   const [connected, setConnected] = useState(false);
@@ -102,6 +103,7 @@ export default function App() {
             <StreamStatus status={streamStatus} />
             <CDJMetadata cdj={cdj} />
             <Analytics analytics={analytics} />
+            <ArchiveStats />
           </div>
 
           <div className="space-y-6">
