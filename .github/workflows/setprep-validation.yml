@@ -1,0 +1,30 @@
+name: Set-Pipeline validation
+
+on:
+  push:
+    paths:
+      - "tools/setprep/**"
+      - "tests/setprep/**"
+      - "requirements-setprep.txt"
+      - ".github/workflows/setprep-validation.yml"
+  pull_request:
+    paths:
+      - "tools/setprep/**"
+      - "tests/setprep/**"
+      - "requirements-setprep.txt"
+      - ".github/workflows/setprep-validation.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Install dependencies
+        run: python3 -m pip install -r requirements-setprep.txt
+      - name: Unit tests
+        run: python3 -m unittest discover -s tests/setprep -v
+      - name: Syntax check TouchDesigner DAT
+        run: python3 -m py_compile tools/setprep/touchdesigner/band_player_dat.py

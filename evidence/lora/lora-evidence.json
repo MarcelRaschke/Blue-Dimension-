@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "audit_id": "DJJJ-LORA-2026-12-06",
+  "epg": {
+    "start": "2026-12-10T23:00:00Z",
+    "end": "2026-12-11T05:00:00Z",
+    "status": "UNVERIFIED"
+  },
+  "records": [
+    {
+      "id": "LORA-AUDIO-001",
+      "title": "DJ Jesse Jay & Juicy J – Blue Dimension",
+      "source": "https://djjessejay.ch/",
+      "status": "METADATA_ONLY",
+      "date": "2025",
+      "sha256": null
+    },
+    {
+      "id": "LORA-AUDIO-002",
+      "title": "Carola – Blue Dimension Radio LoRa",
+      "source": "https://www.podscan.fm/podcasts/carola",
+      "status": "METADATA_ONLY",
+      "date": "2025-12-05",
+      "sha256": null
+    },
+    {
+      "id": "LORA-AUDIO-003",
+      "title": "Carola – Radio LoRa Blue Dimension",
+      "source": "https://www.podscan.fm/podcasts/carola",
+      "status": "METADATA_ONLY",
+      "date": "2026-04-03",
+      "sha256": null
+    },
+    {
+      "id": "LORA-AUDIO-004",
+      "title": "Dan Silverman & Jesse Jay – Radio LoRa Blue Dimension",
+      "source": "https://www.radioguide.fm/podcast/dan-silverman",
+      "status": "METADATA_ONLY",
+      "date": "2026-10-22",
+      "sha256": null
+    }
+  ]
+}

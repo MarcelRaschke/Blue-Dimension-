@@ -1,0 +1,294 @@
+"""CLI der Set-Pipeline: pool -> plan -> waveform -> trackids."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any, Dict, Optional, Sequence
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import analyze as analyze_module
+import delta as delta_module
+import measure as measure_module
+import plan as plan_module
+import pool as pool_module
+import trackids as trackids_module
+import waveform as waveform_module
+
+
+def _load_json(path: Path) -> Dict[str, Any]:
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def _write(path: Path, content: str) -> Path:
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_text(content, encoding="utf-8")
+    return Path(path)
+
+
+def command_pool(args: argparse.Namespace) -> int:
+    proven = pool_module.proven_ids_from([Path(item) for item in args.proven])
+    if args.index:
+        payload = pool_module.build_pool_from_index(
+            Path(args.index),
+            excluded_genres=args.exclude_genre,
+            proven_ids=proven,
+        )
+    else:
+        payload = pool_module.build_pool(
+            Path(args.csv),
+            excluded_genres=args.exclude_genre,
+            proven_ids=proven,
+            drop_excluded=args.drop_excluded,
+        )
+    target = Path(args.out)
+    pool_module.write_json(payload, target)
+    summary = payload["summary"]
+    print(
+        f"Pool: {summary['tracks']} Tracks (neu/bewaehrt erkannt: {summary['proven']}), "
+        f"BPM {summary['bpm_min']}-{summary['bpm_max']}, "
+        f"fehlende Key/BPM: {summary['missing_key']}/{summary['missing_bpm']}, "
+        f"EDM-Ausschluss: {summary['commercial_edm']} -> {target}"
+    )
+    return 0
+
+
+def command_plan(args: argparse.Namespace) -> int:
+    pool = _load_json(Path(args.pool))
+    built = plan_module.build_plan(
+        pool,
+        duration_min=args.duration,
+        djs=args.djs,
+        block_min=args.block,
+        session_start=args.start,
+        avg_track_min=args.avg_track,
+        new_ratio=args.new_ratio,
+        bpm_tolerance=args.bpm_tolerance,
+        event=args.event,
+        run_date=args.date,
+    )
+    base = Path(args.out)
+    json_path = base.with_suffix(".json")
+    md_path = base.with_suffix(".md")
+    pool_module.write_json(built, json_path)
+    _write(md_path, plan_module.render_markdown(built))
+    print(
+        f"Set-Plan: {built['ratio']['slots_gesamt']} Slots, "
+        f"Neu-Anteil {built['ratio']['ist_neu']:.0%}, "
+        f"Warnungen {len(built['warnings'])} -> {md_path}"
+    )
+    return 0
+
+
+def command_analyze(args: argparse.Namespace) -> int:
+    pool = _load_json(Path(args.pool))
+    report = analyze_module.enrich_pool(
+        pool,
+        Path(args.audio_dir),
+        limit=args.limit,
+        min_bpm=args.min_bpm,
+        max_bpm=args.max_bpm,
+    )
+    pool_module.write_json(report, Path(args.out))
+    csv_path = analyze_module.write_enriched_csv(pool, report, Path(args.csv))
+    print(
+        f"Analyse: {report['measured']}/{report['matched']} gemessen, "
+        f"{len(report['failures'])} Fehler -> {args.out} + {csv_path}"
+    )
+    for failure in report["failures"]:
+        print(f"  ! {failure['file']}: {failure['error']}", file=sys.stderr)
+    for item in report["measurements"][: args.show]:
+        print(
+            f"  {item['artist']} - {item['title']}: {item['bpm']:.0f} BPM "
+            f"({item['bpm_confidence']:.2f}), {item['key']} ({item['key_camelot']})"
+        )
+    return 0
+
+
+def command_delta(args: argparse.Namespace) -> int:
+    pool = _load_json(Path(args.pool))
+    if args.index:
+        fetched = delta_module.fetch_missing(
+            pool, Path(args.index), Path(args.audio_dir), batch=args.fetch_batch, pattern=args.pattern
+        )
+        print(
+            f"Fetch: {fetched['downloaded']} geladen, {fetched['failed']} Fehler, "
+            f"{fetched['skipped']} übersprungen"
+        )
+
+    def progress(record: Dict[str, Any]) -> None:
+        print(
+            f"  + {record['artist']} - {record['title']}: {record['bpm']:.0f} BPM "
+            f"({record['bpm_confidence']:.2f}), {record['key_camelot']}"
+            + ("  [review]" if record.get("needs_review") else "")
+        )
+
+    report = delta_module.run_delta(
+        pool,
+        Path(args.audio_dir),
+        Path(args.cache),
+        limit=args.limit,
+        force=args.force,
+        min_bpm=args.min_bpm,
+        max_bpm=args.max_bpm,
+        progress=progress,
+    )
+    pool_module.write_json(report, Path(args.out))
+    csv_path = analyze_module.write_enriched_csv(pool, report, Path(args.csv))
+    print(delta_module.summary_line(report))
+    print(f"-> {args.out} + {csv_path}")
+    for failure in report["failures"]:
+        print(f"  ! {failure['file']}: {failure['error']}", file=sys.stderr)
+    return 0
+
+
+def command_measure(args: argparse.Namespace) -> int:
+    pool = _load_json(Path(args.pool))
+    report = measure_module.build_measure_list(pool, title=args.title)
+    target = measure_module.write(report, Path(args.out), limit=args.limit)
+    print(
+        f"Messliste: {report['total']} Tracks, {report['actionable']} direkt messbar, "
+        f"{report['unparsed']} mit unklarem Artist -> {target}"
+    )
+    return 0
+
+
+def command_waveform(args: argparse.Namespace) -> int:
+    pool = _load_json(Path(args.pool)) if args.pool else None
+    index = waveform_module.export_directory(
+        Path(args.wav_dir),
+        Path(args.out_dir),
+        pool=pool,
+        fps=args.fps,
+        pattern=args.pattern,
+        db_floor=args.db_floor,
+    )
+    print(
+        f"Waveform: {index['count']} Track(s) exportiert, "
+        f"{len(index['failures'])} Fehler -> {Path(args.out_dir) / 'index.json'}"
+    )
+    for failure in index["failures"]:
+        print(f"  ! {failure['file']}: {failure['error']}", file=sys.stderr)
+    return 0
+
+
+def command_trackids(args: argparse.Namespace) -> int:
+    plays = trackids_module.load_plays(Path(args.history), session=args.session)
+    pool = _load_json(Path(args.pool)) if args.pool else None
+    plan = _load_json(Path(args.plan)) if args.plan else None
+    report = trackids_module.build_report(plays, pool=pool, plan=plan, threshold=args.threshold)
+    base = Path(args.out)
+    trackids_module.write_report(
+        report,
+        base.with_suffix(".json"),
+        markdown_path=base.with_suffix(".md"),
+        title=args.title,
+    )
+    stats = report["stats"]
+    print(
+        f"TrackIDs: {stats['plays']} Plays, erkannt {stats['matched']} "
+        f"({stats['match_rate']:.0%}), unbekannt {stats['unmatched']} -> {base.with_suffix('.md')}"
+    )
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="setprep", description="Blue Dimension Set-Pipeline")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    pool_parser = subparsers.add_parser("pool", help="Beatport-CSV in normalisierten Pool wandeln")
+    source = pool_parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--csv", help="Beatport-/Rekordbox-CSV mit BPM/Key")
+    source.add_argument("--index", help="Drive-/Library-Index (Dateiname, Ordner) ohne BPM/Key")
+    pool_parser.add_argument("--out", required=True)
+    pool_parser.add_argument("--proven", nargs="*", default=[], help="Pool-JSONs oder ID-Listen bewaehrter Tracks")
+    pool_parser.add_argument("--exclude-genre", nargs="*", default=list(pool_module.DEFAULT_EXCLUDED_GENRES))
+    pool_parser.add_argument("--drop-excluded", action="store_true")
+    pool_parser.set_defaults(func=command_pool)
+
+    plan_parser = subparsers.add_parser("plan", help="Set-Plan mit Phasen, 70/30 und Key/BPM-Checks bauen")
+    plan_parser.add_argument("--pool", required=True)
+    plan_parser.add_argument("--out", required=True, help="Basisname ohne Endung fuer .json/.md")
+    plan_parser.add_argument("--duration", type=float, default=360.0)
+    plan_parser.add_argument("--djs", nargs="+", default=["Jesse Jay", "B2B Guest"])
+    plan_parser.add_argument("--block", type=float, default=90.0)
+    plan_parser.add_argument("--start", default="00:00")
+    plan_parser.add_argument("--avg-track", type=float, default=6.0)
+    plan_parser.add_argument("--new-ratio", type=float, default=0.7)
+    plan_parser.add_argument("--bpm-tolerance", type=float, default=0.0)
+    plan_parser.add_argument("--event", default="Blue Dimension")
+    plan_parser.add_argument("--date", default=None)
+    plan_parser.set_defaults(func=command_plan)
+
+    analyze_parser = subparsers.add_parser(
+        "analyze", help="Key/BPM aus Audiodateien schaetzen und CSV anreichern"
+    )
+    analyze_parser.add_argument("--pool", required=True)
+    analyze_parser.add_argument("--audio-dir", required=True)
+    analyze_parser.add_argument("--out", required=True, help="JSON-Report der Messungen")
+    analyze_parser.add_argument("--csv", required=True, help="angereicherte CSV fuer pool --csv")
+    analyze_parser.add_argument("--limit", type=int, default=None)
+    analyze_parser.add_argument("--min-bpm", type=float, default=analyze_module.MIN_BPM)
+    analyze_parser.add_argument("--max-bpm", type=float, default=analyze_module.MAX_BPM)
+    analyze_parser.add_argument("--show", type=int, default=10)
+    analyze_parser.set_defaults(func=command_analyze)
+
+    delta_parser = subparsers.add_parser(
+        "delta", help="nur ungemessene Tracks messen, mit Cache und Fortsetzung"
+    )
+    delta_parser.add_argument("--pool", required=True)
+    delta_parser.add_argument("--audio-dir", required=True)
+    delta_parser.add_argument("--cache", required=True, help="JSONL-Cache der Messungen")
+    delta_parser.add_argument("--out", required=True, help="JSON-Report dieses Laufs")
+    delta_parser.add_argument("--csv", required=True, help="angereicherte CSV für pool --csv")
+    delta_parser.add_argument("--limit", type=int, default=None, help="max. neue Messungen in diesem Lauf")
+    delta_parser.add_argument("--force", action="store_true", help="Cache ignorieren und neu messen")
+    delta_parser.add_argument("--min-bpm", type=float, default=analyze_module.MIN_BPM)
+    delta_parser.add_argument("--max-bpm", type=float, default=analyze_module.MAX_BPM)
+    delta_parser.add_argument("--index", default=None, help="optional: fehlendes Audio vorher laden")
+    delta_parser.add_argument("--fetch-batch", type=int, default=None)
+    delta_parser.add_argument("--pattern", default=None, help="Regex für den Audio-Download")
+    delta_parser.set_defaults(func=command_delta)
+
+    measure_parser = subparsers.add_parser(
+        "measure", help="Messliste der Tracks ohne Key/BPM als Markdown erzeugen"
+    )
+    measure_parser.add_argument("--pool", required=True)
+    measure_parser.add_argument("--out", required=True, help="Zielpfad der Markdown-Datei")
+    measure_parser.add_argument("--title", default="Musik")
+    measure_parser.add_argument("--limit", type=int, default=None)
+    measure_parser.set_defaults(func=command_measure)
+
+    waveform_parser = subparsers.add_parser("waveform", help="3-Band-Envelopes als JSON exportieren")
+    waveform_parser.add_argument("--wav-dir", required=True)
+    waveform_parser.add_argument("--out-dir", required=True)
+    waveform_parser.add_argument("--pool", default=None)
+    waveform_parser.add_argument("--fps", type=int, default=waveform_module.DEFAULT_FPS)
+    waveform_parser.add_argument("--pattern", default="*.wav")
+    waveform_parser.add_argument("--db-floor", type=float, default=waveform_module.DEFAULT_DB_FLOOR)
+    waveform_parser.set_defaults(func=command_waveform)
+
+    trackids_parser = subparsers.add_parser("trackids", help="Rekordbox-History gegen Pool/Plan auswerten")
+    trackids_parser.add_argument("--history", required=True)
+    trackids_parser.add_argument("--out", required=True)
+    trackids_parser.add_argument("--pool", default=None)
+    trackids_parser.add_argument("--plan", default=None)
+    trackids_parser.add_argument("--session", default=None)
+    trackids_parser.add_argument("--threshold", type=float, default=0.86)
+    trackids_parser.add_argument("--title", default="Tracklist")
+    trackids_parser.set_defaults(func=command_trackids)
+
+    return parser
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

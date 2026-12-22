@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blue Dimension · 3-Band-Waveform</title>
+<style>
+  :root {
+    --bg: #0a0d14;
+    --panel: #111725;
+    --panel-2: #0d1320;
+    --line: #1f2a3d;
+    --text: #dbe5f2;
+    --muted: #7b8aa3;
+    --low: #22d3ee;
+    --mid: #a78bfa;
+    --high: #f472b6;
+    --accent: #4ade80;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: radial-gradient(1200px 600px at 15% -10%, #16233a 0%, var(--bg) 60%);
+    color: var(--text);
+    font: 14px/1.5 ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    min-height: 100vh;
+  }
+  header {
+    padding: 22px 26px 12px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    align-items: baseline;
+    border-bottom: 1px solid var(--line);
+  }
+  h1 { margin: 0; font-size: 17px; letter-spacing: .08em; text-transform: uppercase; }
+  h1 span { color: var(--muted); font-weight: 400; text-transform: none; letter-spacing: 0; }
+  .badge {
+    font-size: 11px; padding: 2px 8px; border-radius: 999px;
+    border: 1px solid var(--line); color: var(--muted);
+  }
+  main { padding: 18px 26px 40px; display: grid; gap: 16px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+  .row { display: grid; grid-template-columns: 320px 1fr; gap: 16px; }
+  @media (max-width: 900px) { .row { grid-template-columns: 1fr; } }
+  #drop {
+    padding: 18px; border: 1px dashed var(--line); border-radius: 12px;
+    background: var(--panel-2); text-align: center; color: var(--muted);
+    transition: border-color .15s, color .15s; cursor: pointer;
+  }
+  #drop.hot { border-color: var(--accent); color: var(--text); }
+  #drop strong { display: block; color: var(--text); margin-bottom: 4px; }
+  .files { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 6px; max-height: 260px; overflow: auto; }
+  .files button {
+    width: 100%; text-align: left; background: var(--panel-2); color: var(--text);
+    border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px;
+    font: inherit; font-size: 12px; cursor: pointer;
+  }
+  .files button.active { border-color: var(--accent); }
+  .files small { display: block; color: var(--muted); font-size: 11px; }
+  .controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  button.primary {
+    background: var(--accent); color: #04150b; border: 0; border-radius: 8px;
+    padding: 7px 14px; font: inherit; font-weight: 700; cursor: pointer;
+  }
+  button.ghost {
+    background: transparent; color: var(--text); border: 1px solid var(--line);
+    border-radius: 8px; padding: 7px 12px; font: inherit; cursor: pointer;
+  }
+  .time { color: var(--muted); font-variant-numeric: tabular-nums; }
+  canvas { display: block; width: 100%; height: 340px; border-radius: 0 0 12px 12px; cursor: crosshair; }
+  .legend { display: flex; gap: 16px; padding: 10px 16px; color: var(--muted); font-size: 12px; flex-wrap: wrap; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }
+  #plan { padding: 14px 16px; }
+  #plan h2 { margin: 0 0 8px; font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+  .slots { display: flex; flex-wrap: wrap; gap: 6px; }
+  .slot {
+    border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px;
+    font-size: 11px; background: var(--panel-2); min-width: 120px;
+  }
+  .slot b { display: block; font-size: 11px; color: var(--text); font-weight: 600; }
+  .slot span { color: var(--muted); }
+  .phase-0 { border-left: 3px solid var(--low); }
+  .phase-1 { border-left: 3px solid var(--mid); }
+  .phase-2 { border-left: 3px solid var(--high); }
+  .empty { color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Blue Dimension <span>· 3-Band-Waveform</span></h1>
+  <span class="badge" id="schema">kein Track geladen</span>
+  <span class="badge">Low 20–200 Hz · Mid 200–2 kHz · High 2–16 kHz</span>
+</header>
+
+<main>
+  <div class="row">
+    <section class="panel" style="padding:16px">
+      <div id="drop" tabindex="0" role="button">
+        <strong>*.bands.json hierher ziehen</strong>
+        oder klicken · optional setplan.json
+        <input id="picker" type="file" accept=".json,application/json" multiple hidden>
+      </div>
+      <ul class="files" id="files"></ul>
+    </section>
+
+    <section class="panel">
+      <div class="controls">
+        <button class="primary" id="play">Play</button>
+        <button class="ghost" id="reset">Reset</button>
+        <span class="time" id="time">00:00.00 / 00:00</span>
+        <span class="time" id="stats"></span>
+      </div>
+      <canvas id="wave"></canvas>
+      <div class="legend">
+        <span><i style="background:var(--low)"></i>Low</span>
+        <span><i style="background:var(--mid)"></i>Mid</span>
+        <span><i style="background:var(--high)"></i>High</span>
+        <span>Klick in die Fläche = scrubben</span>
+      </div>
+    </section>
+  </div>
+
+  <section class="panel" id="plan">
+    <h2>Set-Plan</h2>
+    <div class="slots" id="slots">
+      <span class="empty">setplan.json laden für Phasen, DJ-Blöcke und BPM/Key je Slot</span>
+    </div>
+  </section>
+</main>
+
+<script>
+const LANES = [
+  { key: "low", color: "#22d3ee" },
+  { key: "mid", color: "#a78bfa" },
+  { key: "high", color: "#f472b6" },
+];
+
+const state = {
+  tracks: [],
+  plan: null,
+  current: null,
+  canvas: null,
+  ctx: null,
+  playing: false,
+  startedAt: 0,
+  playhead: 0,
+  dpr: 1,
+};
+
+const el = (id) => document.getElementById(id);
+
+function fmt(seconds) {
+  if (!Number.isFinite(seconds)) return "00:00";
+  const m = Math.floor(seconds / 60);
+  const s = seconds - m * 60;
+  return `${String(m).padStart(2, "0")}:${s.toFixed(2).padStart(5, "0")}`;
+}
+
+function resize() {
+  const canvas = state.canvas;
+  const rect = canvas.getBoundingClientRect();
+  state.dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.max(320, Math.round(rect.width * state.dpr));
+  canvas.height = Math.max(200, Math.round(rect.height * state.dpr));
+  draw();
+}
+
+function drawGrid(ctx, w, h) {
+  ctx.strokeStyle = "rgba(31,42,61,0.9)";
+  ctx.lineWidth = 1;
+  const lanes = LANES.length;
+  for (let i = 0; i <= lanes; i += 1) {
+    const y = (h / lanes) * i;
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(w, y);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = "rgba(31,42,61,0.5)";
+  for (let i = 1; i < 12; i += 1) {
+    const x = (w / 12) * i;
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, h);
+    ctx.stroke();
+  }
+}
+
+function drawLane(ctx, values, color, laneIndex, lanes, w, h) {
+  const laneHeight = h / lanes;
+  const top = laneIndex * laneHeight;
+  const mid = top + laneHeight / 2;
+  const amplitude = (laneHeight / 2) * 0.92;
+  const step = values.length / w;
+  const gradient = ctx.createLinearGradient(0, top, 0, top + laneHeight);
+  gradient.addColorStop(0, color + "66");
+  gradient.addColorStop(1, color + "11");
+  ctx.fillStyle = gradient;
+  ctx.beginPath();
+  ctx.moveTo(0, mid);
+  for (let x = 0; x < w; x += 1) {
+    const index = Math.min(values.length - 1, Math.floor(x * step));
+    const value = Math.max(0, Math.min(1, values[index] || 0));
+    ctx.lineTo(x, mid - value * amplitude);
+  }
+  for (let x = w - 1; x >= 0; x -= 1) {
+    const index = Math.min(values.length - 1, Math.floor(x * step));
+    const value = Math.max(0, Math.min(1, values[index] || 0));
+    ctx.lineTo(x, mid + value * amplitude);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let x = 0; x < w; x += 1) {
+    const index = Math.min(values.length - 1, Math.floor(x * step));
+    const value = Math.max(0, Math.min(1, values[index] || 0));
+    const y = mid - value * amplitude;
+    if (x === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+}
+
+function draw() {
+  const canvas = state.canvas;
+  const ctx = state.ctx;
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  const background = ctx.createLinearGradient(0, 0, 0, h);
+  background.addColorStop(0, "#0d1320");
+  background.addColorStop(1, "#0a0d14");
+  ctx.fillStyle = background;
+  ctx.fillRect(0, 0, w, h);
+  drawGrid(ctx, w, h);
+
+  const track = state.current;
+  if (!track) {
+    ctx.fillStyle = "#7b8aa3";
+    ctx.font = `${13 * state.dpr}px ui-monospace, monospace`;
+    ctx.fillText("Kein Track geladen – *.bands.json ablegen", 16 * state.dpr, h / 2);
+    return;
+  }
+
+  LANES.forEach((lane, index) => {
+    drawLane(ctx, track.bands[lane.key], lane.color, index, LANES.length, w, h);
+  });
+
+  const x = Math.round((state.playhead / track.duration) * w);
+  ctx.strokeStyle = "#4ade80";
+  ctx.lineWidth = 2 * state.dpr;
+  ctx.beginPath();
+  ctx.moveTo(x, 0);
+  ctx.lineTo(x, h);
+  ctx.stroke();
+
+  el("time").textContent = `${fmt(state.playhead)} / ${fmt(track.duration)}`;
+}
+
+function normalise(payload) {
+  if (!payload || payload.schema !== "djjj.bands.v1") {
+    throw new Error("Schema ist nicht djjj.bands.v1");
+  }
+  const fps = Number(payload.analysis && payload.analysis.fps) || 30;
+  return {
+    name: (payload.source && payload.source.file) || "unbenannt",
+    fps,
+    frames: payload.frames,
+    duration: Number(payload.duration_s) || payload.frames / fps,
+    bands: {
+      low: payload.bands.low,
+      mid: payload.bands.mid,
+      high: payload.bands.high,
+    },
+  };
+}
+
+function addTrack(track) {
+  state.tracks.push(track);
+  renderFiles();
+  if (!state.current) selectTrack(0);
+}
+
+function selectTrack(index) {
+  state.current = state.tracks[index];
+  state.playhead = 0;
+  state.playing = false;
+  el("play").textContent = "Play";
+  el("schema").textContent = `${state.current.name} · ${state.current.frames} Frames @ ${state.current.fps} fps`;
+  const mean = (values) => (values.reduce((sum, v) => sum + v, 0) / values.length);
+  el("stats").textContent =
+    `Ø Low ${mean(state.current.bands.low).toFixed(2)} · Mid ${mean(state.current.bands.mid).toFixed(2)} · High ${mean(state.current.bands.high).toFixed(2)}`;
+  el("files").querySelectorAll("button").forEach((button, i) => {
+    button.classList.toggle("active", i === index);
+  });
+  draw();
+}
+
+function renderFiles() {
+  const list = el("files");
+  list.innerHTML = "";
+  state.tracks.forEach((track, index) => {
+    const item = document.createElement("li");
+    const button = document.createElement("button");
+    button.innerHTML = `<b>${track.name}</b><small>${track.frames} Frames · ${track.duration.toFixed(1)} s · ${track.fps} fps</small>`;
+    button.addEventListener("click", () => selectTrack(index));
+    item.appendChild(button);
+    list.appendChild(item);
+  });
+}
+
+function renderPlan(plan) {
+  const container = el("slots");
+  container.innerHTML = "";
+  const slots = [];
+  (plan.phases || []).forEach((phase, phaseIndex) => {
+    (phase.slots || []).forEach((slot) => slots.push({ phase, phaseIndex, slot }));
+  });
+  if (!slots.length) {
+    container.innerHTML = '<span class="empty">setplan.json enthält keine belegten Slots</span>';
+    return;
+  }
+  slots.forEach(({ phase, phaseIndex, slot }) => {
+    const div = document.createElement("div");
+    div.className = `slot phase-${phaseIndex % 3}`;
+    div.innerHTML =
+      `<b>${slot.start} · ${slot.dj}</b>` +
+      `${slot.track.artist} – ${slot.track.title}` +
+      `<span>${slot.track.key} · ${Math.round(slot.track.bpm)} BPM · ${slot.track.source}</span>`;
+    container.appendChild(div);
+  });
+}
+
+function handleFiles(fileList) {
+  [...fileList].forEach((file) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const payload = JSON.parse(String(reader.result));
+        if (payload && payload.schema === "djjj.setplan.v1") {
+          state.plan = payload;
+          renderPlan(payload);
+          return;
+        }
+        addTrack(normalise(payload));
+      } catch (error) {
+        el("schema").textContent = `${file.name}: ${error.message}`;
+      }
+    };
+    reader.readAsText(file);
+  });
+}
+
+function bindDrop() {
+  const drop = el("drop");
+  const picker = el("picker");
+  drop.addEventListener("click", () => picker.click());
+  drop.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") picker.click();
+  });
+  picker.addEventListener("change", () => handleFiles(picker.files));
+  ["dragenter", "dragover"].forEach((type) =>
+    drop.addEventListener(type, (event) => {
+      event.preventDefault();
+      drop.classList.add("hot");
+    })
+  );
+  ["dragleave", "drop"].forEach((type) =>
+    drop.addEventListener(type, (event) => {
+      event.preventDefault();
+      drop.classList.remove("hot");
+    })
+  );
+  drop.addEventListener("drop", (event) => handleFiles(event.dataTransfer.files));
+}
+
+function bindTransport() {
+  el("play").addEventListener("click", () => {
+    if (!state.current) return;
+    state.playing = !state.playing;
+    el("play").textContent = state.playing ? "Pause" : "Play";
+    state.startedAt = performance.now() - state.playhead * 1000;
+  });
+  el("reset").addEventListener("click", () => {
+    state.playhead = 0;
+    state.playing = false;
+    el("play").textContent = "Play";
+    draw();
+  });
+  state.canvas.addEventListener("click", (event) => {
+    if (!state.current) return;
+    const rect = state.canvas.getBoundingClientRect();
+    const ratio = (event.clientX - rect.left) / rect.width;
+    state.playhead = Math.max(0, Math.min(state.current.duration, ratio * state.current.duration));
+    state.startedAt = performance.now() - state.playhead * 1000;
+    draw();
+  });
+}
+
+function loop() {
+  if (state.playing && state.current) {
+    const elapsed = (performance.now() - state.startedAt) / 1000;
+    state.playhead = Math.min(state.current.duration, elapsed);
+    if (state.playhead >= state.current.duration) {
+      state.playing = false;
+      el("play").textContent = "Play";
+    }
+    draw();
+  }
+  requestAnimationFrame(loop);
+}
+
+function init() {
+  state.canvas = el("wave");
+  state.ctx = state.canvas.getContext("2d");
+  bindDrop();
+  bindTransport();
+  window.addEventListener("resize", resize);
+  resize();
+  requestAnimationFrame(loop);
+}
+
+init();
+</script>
+</body>
+</html>
