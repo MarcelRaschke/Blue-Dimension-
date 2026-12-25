@@ -26,7 +26,15 @@ updates:
       - dependency-type: "development"
 
   - package-ecosystem: "npm"
-    directory: "/"
+    # The npm manifests live in performance-system/, not at the repo root.
+    # A root directory entry matched no manifest, so every security update job
+    # for these four paths ended with "Found no dependencies to update after
+    # filtering allowed updates" and was recorded as an error.
+    directories:
+      - "/performance-system/api-server"
+      - "/performance-system/chunk-viewer"
+      - "/performance-system/stream-engine"
+      - "/performance-system/web-dashboard"
     cooldown:
       default-days: 7
     schedule:
