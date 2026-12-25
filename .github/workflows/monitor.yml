@@ -147,7 +147,7 @@ jobs:
         if: failure()
         uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
         with:
-          webhook-url: ${{ secrets.SLACK_WEBHOOK }}
+          webhook: ${{ secrets.SLACK_WEBHOOK }}
           payload: |
             {
               "text": "⚠️ Production health check failed",
