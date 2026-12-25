@@ -138,6 +138,11 @@ jobs:
 
             require('fs').appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
 
+      - name: Timestamp for the alert payload
+        id: timestamp
+        if: always()
+        run: echo "now=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
       - name: Send Slack notification - health alert
         if: failure()
         uses: slackapi/slack-github-action@dcb1066f776dd043e64d0e8ba94ca15cc7e1875d # v4.0.0
@@ -165,7 +170,7 @@ jobs:
             }
         continue-on-error: true
         env:
-          CURRENT_TIME: ${{ github.event.head_commit.timestamp || now() }}
+          CURRENT_TIME: ${{ steps.timestamp.outputs.now }}
 
   deployment-history:
     name: Track Deployment History
@@ -192,10 +197,21 @@ jobs:
             summary += '| Commit | Status | Time |\n';
             summary += '|--------|--------|------|\n';
 
+            const repoUrl = context.payload.repository?.html_url
+              ?? `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}`;
+
+            let successful = 0;
             for (const deployment of deployments.data) {
-              const status = deployment.statuses[0]?.state || 'unknown';
+              const statuses = await github.rest.repos.listDeploymentStatuses({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                deployment_id: deployment.id,
+                per_page: 1
+              });
+              const status = statuses.data[0]?.state || 'unknown';
+              if (status === 'success') successful += 1;
               const statusEmoji = status === 'success' ? '✅' : status === 'failure' ? '❌' : '⏳';
-              const commitUrl = `${context.payload.repository.html_url}/commit/${deployment.sha}`;
+              const commitUrl = `${repoUrl}/commit/${deployment.sha}`;
               const shortSha = deployment.sha.substring(0, 7);
               const time = new Date(deployment.created_at).toLocaleString();
 
@@ -205,7 +221,6 @@ jobs:
             summary += '\n### Statistics\n';
             summary += `- Total deployments: ${deployments.data.length}\n`;
 
-            const successful = deployments.data.filter(d => d.statuses[0]?.state === 'success').length;
             const successRate = deployments.data.length > 0 ? (successful / deployments.data.length * 100).toFixed(1) : 0;
             summary += `- Success rate: ${successRate}%\n`;
 
