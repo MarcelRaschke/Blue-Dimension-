@@ -26,6 +26,13 @@ jobs:
     environment:
       name: production
       url: https://djjessejay.ch
+    env:
+      # secrets.* is not allowed in if:, presence is evaluated once here.
+      HAS_SLACK: ${{ secrets.SLACK_WEBHOOK != '' }}
+      # Ohne Browser-UA antwortet Cloudflare mit 403 samt Challenge-Seite. Die
+      # bisherigen Checks haben damit die Bot-Abwehr gemessen, nicht die Seite.
+      # Derselbe Wert wie in scripts/verify-live-edge.sh des Zielrepos.
+      BROWSER_UA: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0 Safari/537.36"
 
     steps:
       - name: Checkout code
@@ -36,9 +43,16 @@ jobs:
         continue-on-error: true
         run: |
           echo "Checking / (start page)..."
-          RESPONSE=$(curl -s -w "\n%{http_code}" https://djjessejay.ch/)
-          STATUS_CODE=$(echo "$RESPONSE" | tail -1)
-          BODY=$(echo "$RESPONSE" | sed '$d')
+          # Cloudflare antwortet sporadisch mit einer Challenge (403), auch mit
+          # Browser-UA. Ein einzelner Fehlschlag soll deshalb kein Alarm sein.
+          for attempt in 1 2 3; do
+            RESPONSE=$(curl -s -A "$BROWSER_UA" -w "\n%{http_code}" https://djjessejay.ch/)
+            STATUS_CODE=$(echo "$RESPONSE" | tail -1)
+            BODY=$(echo "$RESPONSE" | sed '$d')
+            [ "$STATUS_CODE" = "200" ] && break
+            echo "Versuch $attempt: Status $STATUS_CODE"
+            [ "$attempt" -lt 3 ] && sleep 5
+          done
 
           echo "Status Code: $STATUS_CODE"
           echo "Response: $BODY"
@@ -50,18 +64,22 @@ jobs:
 
           echo "health_status=ok" >> $GITHUB_OUTPUT
 
-      - name: Check detailed health endpoint
+      - name: Check Blue Dimension page (/blue-dimension.html)
         id: detailed_health
         continue-on-error: true
         run: |
-          echo "Checking /news.html..."
-          START_TIME=$(date +%s%N)
-          RESPONSE=$(curl -s -w "\n%{http_code}" https://djjessejay.ch/news.html)
-          END_TIME=$(date +%s%N)
-
-          STATUS_CODE=$(echo "$RESPONSE" | tail -1)
-          BODY=$(echo "$RESPONSE" | sed '$d')
-          RESPONSE_TIME_MS=$(( (END_TIME - START_TIME) / 1000000 ))
+          echo "Checking /blue-dimension.html..."
+          for attempt in 1 2 3; do
+            START_TIME=$(date +%s%N)
+            RESPONSE=$(curl -s -A "$BROWSER_UA" -w "\n%{http_code}" https://djjessejay.ch/blue-dimension.html)
+            END_TIME=$(date +%s%N)
+            STATUS_CODE=$(echo "$RESPONSE" | tail -1)
+            BODY=$(echo "$RESPONSE" | sed '$d')
+            RESPONSE_TIME_MS=$(( (END_TIME - START_TIME) / 1000000 ))
+            [ "$STATUS_CODE" = "200" ] && break
+            echo "Versuch $attempt: Status $STATUS_CODE"
+            [ "$attempt" -lt 3 ] && sleep 5
+          done
 
           echo "Status Code: $STATUS_CODE"
           echo "Response Time: ${RESPONSE_TIME_MS}ms"
@@ -79,17 +97,21 @@ jobs:
           echo "response_time=$RESPONSE_TIME_MS" >> $GITHUB_OUTPUT
           echo "detailed_health=ok" >> $GITHUB_OUTPUT
 
-      - name: Check performance metrics endpoint
+      - name: Check booking page (/booking.html)
         id: metrics
         continue-on-error: true
         run: |
-          echo "Checking /gallery.html..."
-          START_TIME=$(date +%s%N)
-          RESPONSE=$(curl -s -w "\n%{http_code}" https://djjessejay.ch/gallery.html)
-          END_TIME=$(date +%s%N)
-
-          STATUS_CODE=$(echo "$RESPONSE" | tail -1)
-          RESPONSE_TIME_MS=$(( (END_TIME - START_TIME) / 1000000 ))
+          echo "Checking /booking.html..."
+          for attempt in 1 2 3; do
+            START_TIME=$(date +%s%N)
+            RESPONSE=$(curl -s -A "$BROWSER_UA" -w "\n%{http_code}" https://djjessejay.ch/booking.html)
+            END_TIME=$(date +%s%N)
+            STATUS_CODE=$(echo "$RESPONSE" | tail -1)
+            RESPONSE_TIME_MS=$(( (END_TIME - START_TIME) / 1000000 ))
+            [ "$STATUS_CODE" = "200" ] && break
+            echo "Versuch $attempt: Status $STATUS_CODE"
+            [ "$attempt" -lt 3 ] && sleep 5
+          done
 
           echo "Status Code: $STATUS_CODE"
           echo "Response Time: ${RESPONSE_TIME_MS}ms"
@@ -101,6 +123,62 @@ jobs:
           echo "metrics_response_time=$RESPONSE_TIME_MS" >> $GITHUB_OUTPUT
           echo "metrics_available=true" >> $GITHUB_OUTPUT
 
+      - name: Check Blue Dimension delivery (/BDSN/)
+        id: bdsn
+        continue-on-error: true
+        run: |
+          # public/ dieses Repos wird ueber den Tag bdsn-live nach
+          # https://djjessejay.ch/BDSN/ ausgeliefert (bdsn-sync.yml im
+          # Zielrepo). Ohne diesen Tag wird /BDSN/ nicht veroeffentlicht - dann
+          # ist hier nichts zu pruefen und der Check darf nicht rot werden.
+          tag="$(git ls-remote origin 'refs/tags/bdsn-live^{}' | cut -f1)"
+          [ -n "$tag" ] || tag="$(git ls-remote origin refs/tags/bdsn-live | cut -f1)"
+          if [ -z "$tag" ]; then
+            echo "Kein Tag bdsn-live - /BDSN/ wird nicht ausgeliefert, Check uebersprungen."
+            echo "bdsn_status=skipped" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "Erwartete Version (Tag bdsn-live): $tag"
+
+          probe() {
+            local url="$1" code
+            for attempt in 1 2 3; do
+              code="$(curl -s -A "$BROWSER_UA" -o /dev/null -w '%{http_code}' "$url" || true)"
+              [ "$code" = "200" ] && { printf '%s' "$code"; return; }
+              [ "$attempt" -lt 3 ] && sleep 5
+            done
+            printf '%s' "$code"
+          }
+
+          fail=0
+          page="$(probe https://djjessejay.ch/BDSN/)"
+          echo "BDSN index: $page"
+          [ "$page" = "200" ] || fail=1
+
+          # Die vom Repo selbst ausgelieferten Seiten unter /BDSN/.
+          for sub in news.html gallery.html biography.html music.html events.html; do
+            code="$(probe "https://djjessejay.ch/BDSN/$sub")"
+            echo "BDSN /$sub: $code"
+            [ "$code" = "200" ] || fail=1
+          done
+
+          version="$(curl -s -A "$BROWSER_UA" https://djjessejay.ch/BDSN/bdsn-version.txt | tr -d '[:space:]')"
+          echo "BDSN version file: ${version:-<leer>}"
+          if ! printf '%s' "$version" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::bdsn-version.txt fehlt oder enthaelt keine Commit-SHA"
+            fail=1
+          elif [ "$version" != "$tag" ]; then
+            echo "::error::Ausgelieferte Version $version weicht vom Tag bdsn-live ($tag) ab"
+            fail=1
+          fi
+
+          if [ "$fail" != "0" ]; then
+            echo "::error::Blue-Dimension-Auslieferung unter /BDSN/ ist nicht in Ordnung"
+            exit 1
+          fi
+          echo "bdsn_status=ok" >> "$GITHUB_OUTPUT"
+          echo "bdsn_version=$version" >> "$GITHUB_OUTPUT"
+
       - name: Record deployment metrics
         if: always()
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -111,6 +189,9 @@ jobs:
             const detailedHealth = '${{ steps.detailed_health.outputs.detailed_health }}' === 'ok' ? 'pass' : 'fail';
             const responseTime = '${{ steps.detailed_health.outputs.response_time }}' || 'unknown';
             const metricsResponseTime = '${{ steps.metrics.outputs.metrics_response_time }}' || 'unavailable';
+            const bdsnRaw = '${{ steps.bdsn.outputs.bdsn_status }}';
+            const bdsnStatus = bdsnRaw === 'ok' ? 'pass' : (bdsnRaw === 'skipped' ? 'skip' : 'fail');
+            const bdsnVersion = '${{ steps.bdsn.outputs.bdsn_version }}' || '';
 
             console.log(`[${timestamp}] Health Check Results:`);
             console.log(`  Simple Health: ${simpleHealth}`);
@@ -125,12 +206,13 @@ jobs:
               '| Metric | Status |',
               '|--------|--------|',
               `| Start page (/) | ${simpleHealth === 'pass' ? '✅ PASS' : '❌ FAIL'} |`,
-              `| News page (/news.html) | ${detailedHealth === 'pass' ? '✅ PASS' : '❌ FAIL'} |`,
-              `| Response time (news page) | ${responseTime}ms |`,
-              `| Gallery page (/gallery.html) | ${metricsResponseTime}ms |`,
+              `| Blue Dimension (/blue-dimension.html) | ${detailedHealth === 'pass' ? '✅ PASS' : '❌ FAIL'} |`,
+              `| Response time (/blue-dimension.html) | ${responseTime}ms |`,
+              `| Booking (/booking.html) | ${metricsResponseTime}ms |`,
+              `| Blue Dimension (/BDSN/) | ${bdsnStatus === 'pass' ? '✅ PASS' : (bdsnStatus === 'skip' ? '⏭️ kein Release-Tag' : '❌ FAIL')} (${bdsnVersion || 'keine Version'}) |`,
               `| Check time | ${timestamp} |`,
               '',
-              simpleHealth === 'fail' || detailedHealth === 'fail'
+              simpleHealth === 'fail' || detailedHealth === 'fail' || bdsnStatus === 'fail'
                 ? '### ⚠️ ALERT: Production health check failed!'
                 : '### ✅ All systems operational',
               ''
@@ -143,8 +225,35 @@ jobs:
         if: always()
         run: echo "now=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
 
+      - name: Fail when a critical check failed
+        if: always()
+        env:
+          SIMPLE: ${{ steps.simple_health.outcome }}
+          DETAILED: ${{ steps.detailed_health.outcome }}
+          METRICS: ${{ steps.metrics.outcome }}
+          BDSN: ${{ steps.bdsn.outcome }}
+        run: |
+          # Jeder Check laeuft mit continue-on-error, damit die Summary immer
+          # entsteht. Ohne diese Aggregation kann der Job nie scheitern - und
+          # damit feuert der Slack-Alert (if: failure()) nie. metrics ist
+          # ausdruecklich unkritisch (siehe eigener Warning-Text oben).
+          failed=""
+          [ "$SIMPLE" = "success" ]   || failed="$failed startseite(/)"
+          [ "$DETAILED" = "success" ] || failed="$failed blue-dimension(/blue-dimension.html)"
+          [ "$BDSN" = "success" ]     || failed="$failed bdsn(/BDSN/)"
+          if [ -n "$failed" ]; then
+            echo "::error::Health-Check fehlgeschlagen:$failed"
+            exit 1
+          fi
+          echo "Alle kritischen Pruefungen bestanden (metrics: $METRICS)."
+
+      - name: Warn when the Slack alert cannot be delivered
+        if: failure() && env.HAS_SLACK != 'true'
+        run: |
+          echo "::warning::SLACK_WEBHOOK ist nicht gesetzt. Der Health-Check ist fehlgeschlagen, es wurde aber kein Alarm zugestellt."
+
       - name: Send Slack notification - health alert
-        if: failure()
+        if: failure() && env.HAS_SLACK == 'true'
         uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
         with:
           webhook: ${{ secrets.SLACK_WEBHOOK }}
