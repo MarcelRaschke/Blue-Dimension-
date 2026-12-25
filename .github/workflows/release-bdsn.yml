@@ -18,6 +18,7 @@ permissions:
   contents: write
   checks: read
   statuses: read
+  actions: read
 
 concurrency:
   group: release-bdsn
@@ -81,15 +82,30 @@ jobs:
           SHA: ${{ steps.ref.outputs.sha }}
         run: |
           set -euo pipefail
-          check_fails="$(gh api --paginate \
+          # Eigene Laeufe zaehlen nicht: ein abgebrochener Release-Versuch steht
+          # sonst als fehlgeschlagener Check am Commit und blockiert jeden
+          # weiteren Versuch dauerhaft (am 2026-12-25 genau so passiert).
+          own="$(gh api --paginate \
+            "repos/${GITHUB_REPOSITORY}/actions/workflows/release-bdsn.yml/runs?per_page=100" \
+            --jq '.workflow_runs[].id')"
+          echo "eigene Release-Laeufe: $(printf '%s ' $own)"
+          check_fails=""
+          while IFS=$'\t' read -r name url; do
+            [ -n "${name:-}" ] || continue
+            rid="$(printf '%s' "$url" | sed -n 's#.*/actions/runs/\([0-9][0-9]*\)/.*#\1#p')"
+            if [ -n "$rid" ] && printf '%s\n' "$own" | grep -qx "$rid"; then
+              echo "ignoriert (eigener Release-Lauf): $name"
+              continue
+            fi
+            check_fails="${check_fails:+$check_fails, }$name"
+          done < <(gh api --paginate \
             "repos/${GITHUB_REPOSITORY}/commits/${SHA}/check-runs?per_page=100" \
-            --jq '[.check_runs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "action_required") | .name] | join(", ")')"
+            --jq '.check_runs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "action_required") | "\(.name)\t\(.html_url // "")"')
           status_fails="$(gh api \
             "repos/${GITHUB_REPOSITORY}/commits/${SHA}/status" \
             --jq '[.statuses[] | select(.state == "failure" or .state == "error") | .context] | join(", ")')"
           echo "Check-Runs mit Fehler: ${check_fails:-keine}"
           echo "Statuses mit Fehler:  ${status_fails:-keine}"
-          # Der laufende Release-Lauf selbst ist in_progress und damit nicht dabei.
           if [ -n "$check_fails" ] || [ -n "$status_fails" ]; then
             echo "::error::Commit ${SHA} hat fehlgeschlagene Checks: ${check_fails:-} ${status_fails:-}"
             exit 1
@@ -111,6 +127,10 @@ jobs:
           SHA: ${{ steps.ref.outputs.sha }}
         run: |
           set -euo pipefail
+          # Ein annotiertes Tag braucht eine Committer-Identitaet; auf dem Runner
+          # ist keine gesetzt ("Committer identity unknown", Lauf 51756400533).
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -f -m "BDSN release ${SHA}" bdsn-live "$SHA"
           git push --force origin "refs/tags/bdsn-live"
           echo "Tag bdsn-live steht auf ${SHA}"
