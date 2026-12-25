@@ -15,7 +15,9 @@ permissions:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }}
+  # github.repository is 'Blue-Dimension-' and its trailing hyphen makes
+  # docker/metadata-action emit an invalid reference. Name the image explicitly.
+  IMAGE_NAME: ${{ github.repository_owner }}/blue-dimension
 
 jobs:
   build-and-push:

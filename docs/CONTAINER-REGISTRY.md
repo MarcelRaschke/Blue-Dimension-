@@ -6,7 +6,7 @@ Blue Dimension Docker images are automatically built and published to GitHub Con
 
 The `build-and-push-image.yml` workflow automatically:
 - Builds Docker images on code changes
-- Publishes to GHCR at `ghcr.io/MarcelRaschke/Blue-Dimension-`
+- Publishes to GHCR at `ghcr.io/marcelraschke/blue-dimension`
 - Tags images with commit SHA, branch name, and latest
 - Sends Slack notifications on success/failure
 - Uses GitHub Actions cache for faster builds
@@ -14,7 +14,7 @@ The `build-and-push-image.yml` workflow automatically:
 ## Registry URL
 
 ```
-ghcr.io/MarcelRaschke/Blue-Dimension-
+ghcr.io/marcelraschke/blue-dimension
 ```
 
 ## Image Tags
@@ -29,9 +29,9 @@ Each push generates multiple tags:
 
 Example:
 ```
-ghcr.io/MarcelRaschke/Blue-Dimension-:latest
-ghcr.io/MarcelRaschke/Blue-Dimension-:main-abc123def456
-ghcr.io/MarcelRaschke/Blue-Dimension-:abc123def456
+ghcr.io/marcelraschke/blue-dimension:latest
+ghcr.io/marcelraschke/blue-dimension:main-abc123def456
+ghcr.io/marcelraschke/blue-dimension:abc123def456
 ```
 
 ## Authentication
@@ -39,7 +39,7 @@ ghcr.io/MarcelRaschke/Blue-Dimension-:abc123def456
 ### Pull Images (Public)
 
 ```bash
-docker pull ghcr.io/MarcelRaschke/Blue-Dimension-:latest
+docker pull ghcr.io/marcelraschke/blue-dimension:latest
 ```
 
 ### Pull Images (Authenticated)
@@ -49,7 +49,7 @@ Create Personal Access Token (PAT) with `read:packages` scope:
 ```bash
 echo $GITHUB_TOKEN | docker login ghcr.io -u $GITHUB_ACTOR --password-stdin
 
-docker pull ghcr.io/MarcelRaschke/Blue-Dimension-:latest
+docker pull ghcr.io/marcelraschke/blue-dimension:latest
 ```
 
 ### GitHub Actions (Automatic)
@@ -79,10 +79,10 @@ Pull images for local development:
 
 ```bash
 # Use GHCR image instead of local build
-docker run --rm -it ghcr.io/MarcelRaschke/Blue-Dimension-:latest php -v
+docker run --rm -it ghcr.io/marcelraschke/blue-dimension:latest php -v
 
 # Or pull before starting stack
-docker pull ghcr.io/MarcelRaschke/Blue-Dimension-:latest
+docker pull ghcr.io/marcelraschke/blue-dimension:latest
 docker-compose -f docker-compose.dev.yml up -d
 ```
 
@@ -113,7 +113,7 @@ Implement vulnerability scanning (optional):
 ```bash
 # Trivy scanning
 docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
-  aquasec/trivy image ghcr.io/MarcelRaschke/Blue-Dimension-:latest
+  aquasec/trivy image ghcr.io/marcelraschke/blue-dimension:latest
 ```
 
 ### Private Registry
@@ -135,7 +135,7 @@ metadata:
 spec:
   containers:
   - name: app
-    image: ghcr.io/MarcelRaschke/Blue-Dimension-:latest
+    image: ghcr.io/marcelraschke/blue-dimension:latest
     imagePullPolicy: IfNotPresent
   imagePullSecrets:
   - name: ghcr-secret
@@ -178,7 +178,7 @@ Verify image exists:
 ```bash
 # List available tags
 curl -H "Authorization: Bearer $GITHUB_TOKEN" \
-  https://ghcr.io/v2/MarcelRaschke/Blue-Dimension-/tags/list
+  https://ghcr.io/v2/marcelraschke/blue-dimension/tags/list
 ```
 
 ## Maintenance
@@ -188,10 +188,13 @@ curl -H "Authorization: Bearer $GITHUB_TOKEN" \
 Remove images older than 30 days:
 
 ```bash
-# Via GitHub CLI
-gh api repos/MarcelRaschke/Blue-Dimension-/package-versions \
-  --jq '.[] | select(.name != "latest")' \
-  -H 'Accept: application/vnd.github+json'
+# Via GitHub CLI (Container-Packages hängen am Benutzer, nicht am Repo)
+gh api /user/packages/container/blue-dimension/versions \
+  -H 'Accept: application/vnd.github+json' \
+  --jq '.[] | {id, created_at, tags: .metadata.container.tags}'
+
+# Einzelne Version löschen
+gh api --method DELETE /user/packages/container/blue-dimension/versions/<id>
 ```
 
 ### Image Size Optimization
