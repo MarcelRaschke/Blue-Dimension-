@@ -12,6 +12,10 @@ jobs:
   dco:
     name: Signed-off-by prüfen
     runs-on: ubuntu-latest
+    # Dependabot kann keinen Signed-off-by-Trailer erzeugen; ohne diese Ausnahme ist
+    # jeder Dependency-PR dauerhaft rot und der Gate damit wertlos. Die Pruefung
+    # bleibt fuer alle uebrigen Akteure unveraendert fail-closed.
+    if: github.actor != 'dependabot[bot]'
 
     steps:
       - name: Checkout code
