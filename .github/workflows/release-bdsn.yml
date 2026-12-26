@@ -1,0 +1,154 @@
+name: Release BDSN
+
+# Setzt den beweglichen Release-Tag bdsn-live, den djjessejay.ch/static.yml als
+# Quelle fuer /BDSN/ liest (dort vergleicht bdsn-sync.yml Tag und ausgelieferte
+# Version). Ein Release ist eine Entscheidung und laeuft deshalb manuell; der
+# Workflow taggt nie einen Commit mit fehlgeschlagenem Check und verschiebt den
+# Tag nicht auf Commits ausserhalb von main.
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Nur pruefen, Tag nicht setzen"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  checks: read
+  statuses: read
+  actions: read
+
+concurrency:
+  group: release-bdsn
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Release pruefen und taggen
+    runs-on: ubuntu-latest
+    env:
+      DRY_RUN: ${{ inputs.dry_run }}
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Pruefen, dass main ausgecheckt ist
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse HEAD)"
+          main_sha="$(git rev-parse origin/main)"
+          echo "HEAD=${sha} origin/main=${main_sha}"
+          if [ "$sha" != "$main_sha" ]; then
+            echo "::error::Ausgecheckter Commit ist nicht der Kopf von main"
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+        id: ref
+
+      - name: Inhalt von public/ pruefen
+        run: |
+          set -euo pipefail
+          fail=0
+          if [ ! -s public/index.html ]; then
+            echo "::error::public/index.html fehlt oder ist leer"
+            fail=1
+          fi
+          # static.yml verlangt genau diese Datei als Einstiegspunkt.
+          allowed='assets/|mandelbrot/|neon-wave/'
+          if [ -n "$(git ls-files 'public/*.php' 'public/*.sql' 'public/*.pem' 'public/*.key' 'public/.env*')" ]; then
+            echo "::error::public/ enthaelt Dateien, die nicht oeffentlich ausgeliefert werden duerfen:"
+            git ls-files 'public/*.php' 'public/*.sql' 'public/*.pem' 'public/*.key' 'public/.env*'
+            fail=1
+          fi
+          symlinks="$(find public -type l)"
+          if [ -n "$symlinks" ]; then
+            echo "::error::public/ enthaelt Symlinks, die beim Kopieren nach _site/BDSN/ ins Leere zeigen koennen:"
+            printf '%s\n' "$symlinks"
+            fail=1
+          fi
+          seiten="$(git ls-files 'public/*.html' | wc -l)"
+          echo "Seiten in public/: $seiten (Verzeichnisse mit eigenen Dateien: $allowed)"
+          [ "$seiten" -ge 1 ] || { echo "::error::keine HTML-Seiten in public/"; fail=1; }
+          exit "$fail"
+
+      - name: Fehlgeschlagene Checks des Commits pruefen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.ref.outputs.sha }}
+        run: |
+          set -euo pipefail
+          # Eigene Laeufe zaehlen nicht: ein abgebrochener Release-Versuch steht
+          # sonst als fehlgeschlagener Check am Commit und blockiert jeden
+          # weiteren Versuch dauerhaft (am 2026-12-25 genau so passiert).
+          own="$(gh api --paginate \
+            "repos/${GITHUB_REPOSITORY}/actions/workflows/release-bdsn.yml/runs?per_page=100" \
+            --jq '.workflow_runs[].id')"
+          echo "eigene Release-Laeufe: $(printf '%s ' $own)"
+          check_fails=""
+          while IFS=$'\t' read -r name url; do
+            [ -n "${name:-}" ] || continue
+            rid="$(printf '%s' "$url" | sed -n 's#.*/actions/runs/\([0-9][0-9]*\)/.*#\1#p')"
+            if [ -n "$rid" ] && printf '%s\n' "$own" | grep -qx "$rid"; then
+              echo "ignoriert (eigener Release-Lauf): $name"
+              continue
+            fi
+            check_fails="${check_fails:+$check_fails, }$name"
+          done < <(gh api --paginate \
+            "repos/${GITHUB_REPOSITORY}/commits/${SHA}/check-runs?per_page=100" \
+            --jq '.check_runs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "action_required") | "\(.name)\t\(.html_url // "")"')
+          status_fails="$(gh api \
+            "repos/${GITHUB_REPOSITORY}/commits/${SHA}/status" \
+            --jq '[.statuses[] | select(.state == "failure" or .state == "error") | .context] | join(", ")')"
+          echo "Check-Runs mit Fehler: ${check_fails:-keine}"
+          echo "Statuses mit Fehler:  ${status_fails:-keine}"
+          if [ -n "$check_fails" ] || [ -n "$status_fails" ]; then
+            echo "::error::Commit ${SHA} hat fehlgeschlagene Checks: ${check_fails:-} ${status_fails:-}"
+            exit 1
+          fi
+
+      - name: Vorherigen Release-Tag anzeigen
+        id: before
+        run: |
+          set -euo pipefail
+          # Leer, wenn noch kein Tag existiert: dann wird /BDSN/ erstmals veroeffentlicht.
+          old="$(git ls-remote origin 'refs/tags/bdsn-live^{}' | cut -f1)"
+          [ -n "$old" ] || old="$(git ls-remote origin refs/tags/bdsn-live | cut -f1)"
+          echo "bisheriger Tag: ${old:-<keiner>}"
+          echo "old=$old" >> "$GITHUB_OUTPUT"
+
+      - name: Tag bdsn-live setzen
+        if: env.DRY_RUN != 'true'
+        env:
+          SHA: ${{ steps.ref.outputs.sha }}
+        run: |
+          set -euo pipefail
+          # Ein annotiertes Tag braucht eine Committer-Identitaet; auf dem Runner
+          # ist keine gesetzt ("Committer identity unknown", Lauf 51756400533).
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f -m "BDSN release ${SHA}" bdsn-live "$SHA"
+          git push --force origin "refs/tags/bdsn-live"
+          echo "Tag bdsn-live steht auf ${SHA}"
+
+      - name: Zusammenfassung
+        if: always()
+        env:
+          SHA: ${{ steps.ref.outputs.sha }}
+          OLD: ${{ steps.before.outputs.old }}
+        run: |
+          {
+            echo "## BDSN release"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Commit | \`${SHA:-unbekannt}\` |"
+            echo "| Tag vorher | \`${OLD:-<keiner>}\` |"
+            echo "| Tag gesetzt | $([ "${DRY_RUN}" = "true" ] && echo 'nein (dry_run)' || echo 'ja') |"
+            echo ""
+            echo "djjessejay.ch/bdsn-sync.yml baut /BDSN/ beim naechsten Lauf (Cron :07 und :37) auf diesen Stand."
+          } >> "$GITHUB_STEP_SUMMARY"

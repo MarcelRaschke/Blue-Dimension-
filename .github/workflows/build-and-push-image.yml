@@ -23,6 +23,8 @@ jobs:
   build-and-push:
     name: Build and Push Docker Image
     runs-on: ubuntu-latest
+    env:
+      HAS_SLACK: ${{ secrets.SLACK_WEBHOOK != '' }}
 
     steps:
       - name: Checkout repository
@@ -81,10 +83,10 @@ jobs:
           cat /tmp/image-manifest.txt
 
       - name: Send Slack notification - success
-        if: success()
+        if: success() && env.HAS_SLACK == 'true'
         uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
         with:
-          webhook-url: ${{ secrets.SLACK_WEBHOOK }}
+          webhook: ${{ secrets.SLACK_WEBHOOK }}
           payload: |
             {
               "text": "📦 Docker image pushed to GHCR",
@@ -101,10 +103,10 @@ jobs:
         continue-on-error: true
 
       - name: Send Slack notification - failure
-        if: failure()
+        if: failure() && env.HAS_SLACK == 'true'
         uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
         with:
-          webhook-url: ${{ secrets.SLACK_WEBHOOK }}
+          webhook: ${{ secrets.SLACK_WEBHOOK }}
           payload: |
             {
               "text": "❌ Docker image build failed",
