@@ -188,6 +188,14 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(mood, "balanced")
         self.assertEqual(orch.profile_at(1.0)[0], 50.0)
 
+    def test_http_rejects_non_http_schemes(self):
+        for url in ("file:///etc/passwd", "ftp://127.0.0.1/x", "gopher://127.0.0.1", "127.0.0.1:8001/health"):
+            with self.assertRaises(ValueError, msg=url):
+                orch._http("GET", url, None, 1.0)
+        cfg = orch.Config(llm_url="file:///etc/passwd")
+        self.assertFalse(asyncio.run(orch.llm_is_healthy(cfg)))
+        self.assertEqual(asyncio.run(orch.llm_request(cfg, 50.0)), (None, "bad_response"))
+
     def test_verdict(self):
         ok = orch.check("a", "pass", 1, 1, True)
         info_fail = orch.check("b", "fail", 1, 1, False)

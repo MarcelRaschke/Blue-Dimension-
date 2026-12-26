@@ -27,8 +27,8 @@ import platform
 import subprocess
 import sys
 import time
-import urllib.error
-import urllib.request
+import http.client
+import urllib.parse
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -213,12 +213,24 @@ def sample_gpu() -> Optional[Dict[str, Optional[float]]]:
 
 
 def _http(method: str, url: str, payload: Optional[dict], timeout_s: float) -> Tuple[int, bytes]:
-    data = json.dumps(payload).encode() if payload is not None else None
-    request = urllib.request.Request(
-        url, data=data, method=method, headers={"Content-Type": "application/json"}
-    )
-    with urllib.request.urlopen(request, timeout=timeout_s) as response:
+    """HTTP(S) request via http.client, which cannot open file:// or other schemes.
+
+    Returns (status, body) for any HTTP status; network failures raise OSError,
+    protocol failures http.client.HTTPException, an unusable URL ValueError.
+    """
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError(f"unsupported URL (need http:// or https://): {url!r}")
+    connection_class = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
+    connection = connection_class(parts.hostname, parts.port, timeout=timeout_s)
+    try:
+        body = json.dumps(payload).encode() if payload is not None else None
+        target = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+        connection.request(method, target, body=body, headers={"Content-Type": "application/json"})
+        response = connection.getresponse()
         return response.status, response.read()
+    finally:
+        connection.close()
 
 
 async def llm_is_healthy(cfg: Config) -> bool:
@@ -227,7 +239,7 @@ async def llm_is_healthy(cfg: Config) -> bool:
             asyncio.to_thread(_http, "GET", f"{cfg.llm_url}/health", None, 2.0), timeout=3.0
         )
         return status == 200
-    except (asyncio.TimeoutError, TimeoutError, OSError, urllib.error.URLError):
+    except (asyncio.TimeoutError, OSError, ValueError, http.client.HTTPException):
         return False
 
 
@@ -264,11 +276,9 @@ async def llm_request(cfg: Config, energy: float) -> Tuple[Optional[float], Opti
             return None, "bad_response"
     except (asyncio.TimeoutError, TimeoutError):
         return None, "timeout"
-    except urllib.error.HTTPError as exc:
-        return None, f"http_{exc.code}"
-    except urllib.error.URLError as exc:
-        return None, "timeout" if isinstance(exc.reason, TimeoutError) else "connection"
-    except ValueError:
+    except ConnectionError:
+        return None, "connection"
+    except (ValueError, http.client.HTTPException):
         return None, "bad_response"
     except OSError:
         return None, "connection"
