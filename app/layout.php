@@ -67,7 +67,7 @@ function render_page(string $title, string $activeFile, callable $body): void
         <div>
             <p><?= h(SITE_NAME) ?> · <?= h(SITE_TAGLINE) ?></p>
             <p class="muted">Radio LoRa 97.5 · Blue Dimension · Zürich</p>
-            <p class="muted">Design: TwoDivision</p>
+            <p class="muted">Design: @®†</p>
         </div>
     </div>
 </footer>
