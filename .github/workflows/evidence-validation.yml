@@ -1,8 +1,8 @@
 name: LoRa evidence validation
 on:
   push:
-    branches: ["feat/lora-evidence-v1"]
-    paths: ["evidence/lora/**", "tools/lora/**", "tests/evidence/**", ".github/workflows/evidence-validation.yml"]
+    branches: ["main"]
+    paths: ["evidence/lora/**", "tools/lora/**", "tests/evidence/**", "knowledge-graph/**", ".github/workflows/evidence-validation.yml"]
   pull_request:
     paths: ["evidence/lora/**", "tools/lora/**", "tests/evidence/**", "knowledge-graph/**", ".github/workflows/evidence-validation.yml"]
 permissions:
