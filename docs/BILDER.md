@@ -31,7 +31,7 @@ Nummerierung nach Reihenfolge der Anhänge. „Quelle“ ist der Dateiname im Up
 | 9 | dcba033d-image.jpg | Infografik „Elektronische Musik“, Produktionsprozess | 1536×864 | Musik, mit Vollbild-Link | `infographic-elektronische-musik.webp` |
 | 10 | a92499a4-image.jpg | Poster „Blue Dimension Cy8er Space Night“ | 1536×1024 | Events | `event-poster-cyber-space-night.webp` |
 | 11 | bf20765e-image.jpg | Logo-Präsentationsboard mit Erklärtexten | 1536×864 | zurückgestellt | (nicht erzeugt) |
-| 12 | 517059db-image.jpg | Banner „designed by TwoDivision“ | 1536×512 | Galerie, Credit | `credit-twodivision.webp` |
+| 12 | 517059db-image.jpg | Banner „designed by TwoDivision & @®†“ | 1536×512 | Galerie, Credit | `credit-twodivision.webp` |
 | 13 | 2aef8653-image.jpg | Logo J·Γ im blauen Ring, quadratisch | 1536×1536 | Header, Favicon, Apple-Icon | `logo-badge.webp`, `favicon.ico`, `apple-touch-icon.png` |
 | 14 | 84482ead-image.jpg | Vinyl-Logo mit Tonarm, „Zürich · est. 1997“ | 1536×1536 | Galerie | `logo-vinyl.webp` |
 | 15 | ef9ed394-image.jpg | Schriftzug „DJ JESSE JAY“ auf Blau | 1536×646 | Startseite (Hero) | `hero-wordmark.webp` |
