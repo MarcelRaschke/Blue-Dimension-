@@ -69,6 +69,31 @@ After merge to `main`:
 
 ---
 
+## Blue Dimension unter `/BDSN/`
+
+Dieses Repository liefert seine Seiten nicht selbst aus: `MarcelRaschke/djjessejay.ch` kopiert
+`public/` beim Pages-Build nach `_site/BDSN/` und schreibt die Commit-SHA nach
+`bdsn-version.txt`. Ausgelöst wird das ueber den beweglichen Tag `bdsn-live` hier im Repository:
+
+```bash
+gh workflow run release-bdsn.yml --ref main -f dry_run=true   # nur pruefen
+gh workflow run release-bdsn.yml --ref main                   # Tag setzen
+```
+
+`Release BDSN` taggt ausschliesslich den Kopf von `main` und bricht ab, wenn
+
+- `public/index.html` fehlt oder leer ist,
+- `public/` verbotene Dateitypen (`.php`, `.sql`, `.pem`, `.key`, `.env*`) oder Symlinks enthaelt,
+- der Commit fehlgeschlagene Check-Runs oder Statuses hat.
+
+Nach dem Tag baut `djjessejay.ch/bdsn-sync.yml` `/BDSN/` beim naechsten Lauf (`:07` und `:37`)
+auf diesen Stand; sofort geht es mit
+`gh workflow run static.yml -R MarcelRaschke/djjessejay.ch -f bdsn_sha=<SHA>`.
+
+Ohne Tag wird `/BDSN/` nicht veroeffentlicht, dann antworten `/BDSN/` und alle Unterseiten mit
+404. Die 25 Event-Fotos der Galerie liegen nicht im Repository, siehe
+[docs/BILDER.md](docs/BILDER.md).
+
 ## Webroot — gelöst
 
 `deploy.yml` setzt `SOURCE_DIR: ./public/` im SFTP-Schritt. Damit landet nur der Inhalt von `public/` (HTML, Assets, Favicon) in `public_html/` auf dem Server — keine Templates, App-Logik oder Scripts.
