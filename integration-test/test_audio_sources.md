@@ -154,22 +154,21 @@ fft CHOP
 ## Running Integration Test with Audio
 
 ```bash
-# Terminal 1: Start llama.cpp server
-ollama serve mistral  # or other Q5/Q4 model
+# Terminal 1: Start llama.cpp server (Phase 4A, port 8001)
+./llama-server -m models/mistral-7b-instruct-q5.gguf --port 8001 -ngl 40
 
-# Terminal 2: Start TouchDesigner TOX with audio input active
+# Terminal 2: Start the OSC bridge
+python3 phase-4-tox/osc_bridge.py
+
+# TouchDesigner: audio input active, touchdesigner_probe.py installed
 # (manually run Phase 3D audio node in TOX)
 
 # Terminal 3: Run orchestrator
 cd /home/user/Blue-Dimension-/integration-test
-python test_orchestrator.py
+python3 test_orchestrator.py
 
-# Watch output:
-# [300 frames] Frame time: 16.2ms, LLM: 45ms, OSC: 1.2ms
-# [600 frames] Frame time: 16.5ms, LLM: 38ms (fallback: False), OSC: 1.1ms
-# ...
-# [18000 frames] (5 min @ 60Hz)
-# ✅ All validation checks passed!
+# Progress is logged every 5 s (frames, fps, OSC round trip, LLM ok/fallback),
+# the run ends with one line per check and a PASS / FAIL / INCOMPLETE verdict.
 ```
 
 ---

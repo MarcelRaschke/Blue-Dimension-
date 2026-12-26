@@ -30,7 +30,7 @@
 
 ## Phase 4A: AI Track-Analyse (llama.cpp)
 
-- [ ] llama.cpp server running on port 8000 (Mistral 7B Q5 or smaller)
+- [ ] llama.cpp server running on port 8001 (Mistral 7B Q5 or smaller)
 - [ ] Model loaded in < 5 seconds at startup
 - [ ] Inference latency < 500ms (LLM) or < 50ms (heuristic path)
 - [ ] Feature extraction every 30Hz frame:
@@ -115,8 +115,9 @@
 
 **Validation:**
 ```
-python test_orchestrator.py
-# Expected output: ✅ Frame rate 59.8 FPS, 0 dropped frames, max thermal 72°C
+python3 test_orchestrator.py
+# Verdict PASS requires: fps >= 59.5, dropped frames <= 1 %, no stalled frame stream,
+# LLM fallback <= 5 %, OSC loss <= 1 %, GPU <= 85 °C (see README.md for the full list)
 ```
 
 ---
