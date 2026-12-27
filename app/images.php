@@ -16,6 +16,7 @@ const IMAGES = [
     'neon-plate' => ['width' => 1200, 'height' => 675, 'alt' => 'Neon-Schild: DJ Jesse Jay, Progressive Music Attack, Zürich, Radio LoRa 97.5'],
     'logo-badge' => ['width' => 256, 'height' => 256, 'alt' => 'Logo J·Γ im blauen Ring'],
     'logo-vinyl' => ['width' => 1024, 'height' => 1024, 'alt' => 'Vinyl-Logo DJ Jesse Jay mit Tonarm, Zürich, est. 1997'],
+    'news-history-polygon-portrait' => ['width' => 900, 'height' => 507, 'alt' => 'Stilisiertes Polygon-Porträt mit schwarzer Kappe, blauer Spiegelbrille und Kopfhörern vor blauem Himmel; Schriftzug DJ Jesse Jay, Blue Dimension'],
     'radio-lora-97-5' => ['width' => 1200, 'height' => 641, 'alt' => 'Radio LoRa 97.5 als Pixel-Mosaik mit Zürcher Silhouetten, Kassette, Schallplatte und Mikrofon'],
     'dj-controller' => ['width' => 1200, 'height' => 504, 'alt' => 'DJ-Controller mit dem Schriftzug DJ Jesse Jay (3D-Darstellung)'],
     'event-poster-cyber-space-night' => ['width' => 1200, 'height' => 800, 'alt' => 'Poster Blue Dimension Cy8er Space Night, Electronic Music Festival, Zürich'],

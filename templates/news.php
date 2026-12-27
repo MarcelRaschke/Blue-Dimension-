@@ -8,6 +8,7 @@ $news = load_content('news');
 
 render_page('News', 'news.html', static function () use ($news): void { ?>
     <h1>News</h1>
+    <?= figure_tag('news-history-polygon-portrait', 'DJ Jesse Jay · Blue Dimension – visuelles Motiv für News und History (Illustration).', true) ?>
     <?= figure_tag('radio-lora-97-5', 'Radio LoRa 97.5, Sendeplatz von Blue Dimension') ?>
     <?php foreach ($news as $item): ?>
         <article class="card">
