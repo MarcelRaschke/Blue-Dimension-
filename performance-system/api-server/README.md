@@ -16,7 +16,7 @@ Central API server for stream control, metadata management, performance tracking
 
 ## Tech Stack
 
-- **Node.js 18+** - Runtime
+- **Node.js 26.x** - Runtime
 - **Express** - REST API framework
 - **SQLite3** - Persistent database
 - **Pino** - Structured logging
@@ -405,6 +405,8 @@ npm run dev
 ```
 
 ### Docker
+
+Both image stages use the same Node 26 Alpine multi-platform digest (amd64/arm64); native SQLite dependencies are built for the runtime ABI. The container starts Node directly so SIGTERM reaches the application. Node 26 is required; do not use Node 18. CI builds and executes the production image in an isolated network, exercises API and SQLite and checks persistence after restart. This is not a production deployment.
 
 ```bash
 # Build image
