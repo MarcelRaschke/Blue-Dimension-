@@ -1,30 +1,6 @@
 version: 2
 updates:
-  - package-ecosystem: "composer"
-    directory: "/"
-    cooldown:
-      default-days: 7
-    schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "03:00"
-    open-pull-requests-limit: 5
-    reviewers:
-      - "MarcelRaschke"
-    labels:
-      - "dependencies"
-      - "security"
-    commit-message:
-      prefix: "chore"
-      prefix-development: "chore(dev)"
-      include: "scope"
-    pull-request-branch-name:
-      separator: "/"
-    rebase-strategy: "auto"
-    allow:
-      - dependency-type: "production"
-      - dependency-type: "development"
-
+  # No composer.json is tracked; restore Composer updates when a real manifest exists.
   - package-ecosystem: "npm"
     # The npm manifests live in performance-system/, not at the repo root.
     # A root directory entry matched no manifest, so every security update job

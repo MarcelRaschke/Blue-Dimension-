@@ -83,21 +83,17 @@ Automated deployment to djjessejay.ch.
 ### Dependabot Configuration (`dependabot.yml`)
 
 **Package Ecosystems:**
-1. **Composer (PHP dependencies)**
+1. **NPM (JavaScript dependencies)**
    - Weekly updates (Monday, 03:00 UTC)
-   - Auto-rebase enabled
+   - Covers `performance-system/api-server`, `chunk-viewer`, `stream-engine`, and `web-dashboard`
    - Security-focused labels
    - Max 5 open PRs
 
-2. **NPM (JavaScript dependencies)**
-   - Weekly updates (Monday, 03:00 UTC)
-   - Auto-rebase enabled
-   - Security-focused labels
-   - Max 5 open PRs
-
-3. **GitHub Actions**
+2. **GitHub Actions**
    - Weekly updates (Monday, 04:00 UTC)
    - Infrastructure-focused labels
+
+Composer updates are not scheduled because no `composer.json` is tracked. Re-enable that ecosystem alongside a real manifest. PHP lint and security workflows remain unchanged. A green version-update job does not by itself prove a security-alert update succeeded.
 
 ---
 
