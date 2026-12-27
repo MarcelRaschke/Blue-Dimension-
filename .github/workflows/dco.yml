@@ -12,10 +12,13 @@ jobs:
   dco:
     name: Signed-off-by prüfen
     runs-on: ubuntu-latest
-    # Dependabot kann keinen Signed-off-by-Trailer erzeugen; ohne diese Ausnahme ist
-    # jeder Dependency-PR dauerhaft rot und der Gate damit wertlos. Die Pruefung
-    # bleibt fuer alle uebrigen Akteure unveraendert fail-closed.
-    if: github.actor != 'dependabot[bot]'
+    # Dependabot kann keinen Signed-off-by-Trailer erzeugen. Die Ausnahme dafuer sitzt
+    # bewusst nicht hier auf Job-Ebene (github.actor), sondern pro Commit in
+    # scripts/check-dco.sh: sobald jemand anderes auf den Branch pusht - etwa ein
+    # Merge von main zum Aufloesen eines Konflikts -, ist der auslösende Actor nicht
+    # mehr dependabot[bot], obwohl Dependabots eigener Commit im Branch weiterhin
+    # keinen Trailer hat. Eine Job-Ebene-Ausnahme wuerde dann faelschlich den ganzen
+    # Job ueberspringen statt nur Dependabots Commit zu entlasten.
 
     steps:
       - name: Checkout code
