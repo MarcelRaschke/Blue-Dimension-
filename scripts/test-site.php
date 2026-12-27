@@ -88,6 +88,15 @@ foreach ($pages as $page => $_) {
     $_GET = [];
 }
 
+// News/History artwork stays illustrative; the historic LoRa image and entries remain.
+ob_start();
+require __DIR__ . '/../templates/news.php';
+$newsHtml = (string) ob_get_clean();
+check('news portrait appears once', substr_count($newsHtml, 'assets/img/news-history-polygon-portrait.webp') === 1);
+check('news portrait is labelled as illustration', str_contains($newsHtml, '(Illustration).'));
+check('news preserves LoRa artwork and all archive entries', str_contains($newsHtml, 'assets/img/radio-lora-97-5.webp')
+    && substr_count($newsHtml, '<article class="card">') === count(load_content('news')));
+
 // 4. Guestbook output never contains addresses, and user text is escaped.
 ob_start();
 $_GET = [];
