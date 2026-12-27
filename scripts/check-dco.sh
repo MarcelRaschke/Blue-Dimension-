@@ -2,7 +2,11 @@
 #
 # Prüft die Developer Certificate of Origin (DCO 1.1) für alle Commits in BASE..HEAD.
 # Jeder Commit braucht eine Signed-off-by-Zeile, deren E-Mail mit der Autor-E-Mail
-# übereinstimmt. Merge-Commits werden übersprungen.
+# übereinstimmt. Merge-Commits werden übersprungen. Commits mit Dependabots
+# Autor-E-Mail (numerische GitHub-ID + dependabot[bot]) werden ebenfalls übersprungen,
+# da Dependabot keinen Signed-off-by-Trailer erzeugen kann. Die Ausnahme sitzt hier
+# pro Commit statt auf Job-Ebene, damit sie auch dann noch greift, wenn jemand
+# anderes - z. B. zum Aufloesen eines Merge-Konflikts - auf denselben Branch pusht.
 #
 # Aufruf: scripts/check-dco.sh <base-ref> <head-ref>
 
@@ -20,6 +24,11 @@ while read -r sha; do
 
     author=$(git log -1 --format='%ae' "$sha" | tr '[:upper:]' '[:lower:]')
     subject=$(git log -1 --format='%s' "$sha")
+
+    if [[ "$author" =~ ^[0-9]+\+dependabot\[bot\]@users\.noreply\.github\.com$ ]]; then
+        continue
+    fi
+
     signoff_emails=$(git log -1 --format='%B' "$sha" \
         | sed -n -E 's/^Signed-off-by: .+ <([^>]+)>[[:space:]]*$/\1/p' \
         | tr '[:upper:]' '[:lower:]')
