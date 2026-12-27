@@ -162,3 +162,9 @@ Nginx liefert `/assets/` mit `Cache-Control: public, immutable` und 30 Tagen Gü
 Die Musikseite hat in der Tabelle einen horizontalen Überlauf von 6 px bei 390 px Breite. Die Ursache ist die bestehende Tabelle, nicht die Bilder. Eine Lösung wäre ein Wrapper mit `overflow-x: auto`.
 
 ~~Das Dockerfile kopiert alle Dateien des Repositorys ins Image, auch `RadioStudio.mov` (21 MB) und `DJPult.gif` (5,6 MB).~~ Behoben: Das Dockerfile kopiert nur `public/` ins Image, aber `docker build .` sendet davor den gesamten Repo-Root als Build-Context an den Daemon – ohne Ausschluss waren das ~30 MB Context pro Build, ~94 % davon `RadioStudio.mov` (21 MB), `DJPult.gif` (5,6 MB) und `JesseJayBanner.mov` (1,5 MB), keines davon ausgeliefert. Alle drei stehen jetzt in `.dockerignore`; simulierter Build-Context nach dem Fix: ~2,3 MB.
+
+## Nachtrag News/History (27.12.2026)
+
+- Quelle: vom Betreiber für News/History bereitgestelltes Artwork `1000372366.jpg` (900×507, SHA-256 `47a1598dd28246ffc6d59af3b7c00e0a6deb8524d819996b1d2945d22d76feda`).
+- Web-Datei: `news-history-polygon-portrait.webp`, 900×507, Qualität 88, ohne Zuschnitt oder Skalierung. Original bleibt ausserhalb von Git.
+- Platzierung: News, oberhalb des vorhandenen LoRa-Motivs und der unveränderten historischen Meldungen. Als Illustration gekennzeichnet, kein historischer Nachweis. Startbild, Logos, Social Cards und Archivdaten unverändert.

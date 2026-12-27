@@ -26,6 +26,7 @@ JOBS = [
     ("84482ead-image.jpg", "logo-vinyl", 1024, 0),
     # 48 px cut removes the "© Gemini Notebook" watermark in the bottom-right corner.
     ("043ee7c1-image.png", "radio-lora-97-5", 1200, 48),
+    ("1000372366.jpg", "news-history-polygon-portrait", 900, 0),
     ("29e51c70-image.jpg", "dj-controller", 1200, 0),
     ("a92499a4-image.jpg", "event-poster-cyber-space-night", 1200, 0),
     ("dcba033d-image.jpg", "infographic-elektronische-musik", 1536, 0),
@@ -50,6 +51,7 @@ JOBS = [
 
 # Per-job overrides of WEBP_QUALITY, by output name. See the JOBS comment above.
 QUALITY_OVERRIDES = {
+    "news-history-polygon-portrait": 88,
     "brand-workflow-board": 78,
 }
 
