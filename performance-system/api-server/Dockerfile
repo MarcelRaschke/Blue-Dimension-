@@ -1,5 +1,5 @@
 # Build stage: Compile and prepare dependencies
-FROM node:18-alpine AS builder
+FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS builder
 
 WORKDIR /app
 
@@ -11,10 +11,10 @@ RUN apk add --no-cache \
   curl
 
 COPY package*.json ./
-RUN npm ci --only=production
+RUN npm ci --omit=dev --engine-strict
 
 # Runtime stage: Minimal production image
-FROM node:18-alpine AS runtime
+FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS runtime
 
 WORKDIR /app
 
@@ -43,4 +43,4 @@ ENV ICECAST_URL=http://icecast:8000
 HEALTHCHECK --interval=30s --timeout=10s --retries=3 --start-period=10s \
   CMD curl -f http://localhost:5000/health || exit 1
 
-CMD ["npm", "start"]
+CMD ["node", "src/index.js"]
