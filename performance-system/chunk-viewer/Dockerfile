@@ -11,6 +11,10 @@ FROM nginx:alpine
 COPY --from=builder /app/build /usr/share/nginx/html
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 
+# Als nginx-User muss nginx seine Temp-Verzeichnisse (client_temp, proxy_temp, ...)
+# unter /var/cache/nginx anlegen können. Im Image gehört das Verzeichnis root.
+RUN chown -R nginx:nginx /var/cache/nginx
+
 EXPOSE 3001
 ENV NODE_ENV=production
 
