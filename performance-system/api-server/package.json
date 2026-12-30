@@ -19,7 +19,7 @@
   },
   "devDependencies": {
     "eslint": "^10.17.0",
-    "nodemon": "^3.0.1"
+    "nodemon": "^3.1.15"
   },
   "engines": {
     "node": ">=26.0.0 <27"
