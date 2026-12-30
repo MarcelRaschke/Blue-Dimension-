@@ -11,6 +11,23 @@ from typing import Any, Dict, List, Optional, Sequence
 
 USER_AGENT = "Mozilla/5.0 (compatible; setprep-fetch/1.0)"
 BASE = "https://drive.google.com/uc?export=download&id="
+DRIVE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+def _https_only_opener() -> urllib.request.OpenerDirector:
+    """Opener nur mit HTTPS: file://, ftp:// und http:// (auch als Weiterleitung) scheitern."""
+    opener = urllib.request.OpenerDirector()
+    for handler in (
+        urllib.request.ProxyHandler(),
+        urllib.request.HTTPSHandler(),
+        urllib.request.HTTPRedirectHandler(),
+        urllib.request.HTTPDefaultErrorHandler(),
+        urllib.request.HTTPErrorProcessor(),
+        # Ohne UnknownHandler liefert open() für fremde Schemata None statt eines Fehlers.
+        urllib.request.UnknownHandler(),
+    ):
+        opener.add_handler(handler)
+    return opener
 
 
 def slugify_filename(name: str) -> str:
@@ -24,17 +41,20 @@ def _confirm_token(html: bytes) -> Optional[str]:
 
 
 def download(drive_id: str, target: Path, timeout: float = 120.0) -> Path:
+    if not DRIVE_ID_PATTERN.fullmatch(drive_id):
+        raise ValueError(f"ungültige Drive-ID: {drive_id!r}")
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.exists() and target.stat().st_size > 0:
         return target
+    opener = _https_only_opener()
     request = urllib.request.Request(BASE + drive_id, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    with opener.open(request, timeout=timeout) as response:
         payload = response.read()
     token = _confirm_token(payload)
     if token is not None:
         confirm_url = f"https://drive.google.com/uc?export=download&confirm={token}&id={drive_id}"
         request = urllib.request.Request(confirm_url, headers={"User-Agent": USER_AGENT})
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with opener.open(request, timeout=timeout) as response:
             payload = response.read()
     if payload[:15].lstrip().lower().startswith(b"<!doctype html"):
         raise RuntimeError(f"{target.name}: Drive liefert HTML statt Audio (nicht freigegeben?)")
