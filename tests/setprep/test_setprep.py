@@ -4,8 +4,10 @@ import struct
 import sys
 import tempfile
 import unittest
+import urllib.error
 import wave
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/setprep"))
 
@@ -13,6 +15,7 @@ import cli
 import keys
 import analyze as analyze_module
 import delta as delta_module
+import fetch_index as fetch_index_module
 import measure as measure_module
 import plan as plan_module
 import player_core
@@ -938,6 +941,41 @@ class TestCli(unittest.TestCase):
             report = json.loads(out.with_suffix(".json").read_text())
             self.assertEqual(report["stats"]["plays"], 3)
             self.assertTrue(out.with_suffix(".md").exists())
+
+
+class TestHardening(unittest.TestCase):
+    def test_drive_id_with_url_characters_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "track.mp3"
+            for bad in ("abc&export=view", "abc/../x", "abc?x=1", "abc#x", "ab c", ""):
+                with mock.patch.object(
+                    fetch_index_module, "_https_only_opener", side_effect=AssertionError("kein Netzwerkzugriff")
+                ):
+                    with self.assertRaises(ValueError, msg=bad):
+                        fetch_index_module.download(bad, target)
+
+    def test_drive_id_pattern_accepts_real_ids(self):
+        for good in ("1aBcD_eF-0123456789xyzABCDEFGHIJKLM", "abc", "A-_9"):
+            self.assertTrue(fetch_index_module.DRIVE_ID_PATTERN.fullmatch(good), good)
+
+    def test_opener_accepts_https_only(self):
+        opener = fetch_index_module._https_only_opener()
+        for url in ("file:///etc/hostname", "http://127.0.0.1:9/", "ftp://example.invalid/x"):
+            with self.assertRaises(urllib.error.URLError, msg=url):
+                opener.open(url)
+
+    def test_xml_with_entity_declaration_is_rejected(self):
+        from defusedxml.common import DefusedXmlException
+
+        xml = b'<?xml version="1.0"?><!DOCTYPE d [<!ENTITY x "boom">]><DJ_PLAYLISTS>&x;</DJ_PLAYLISTS>'
+        with self.assertRaises(DefusedXmlException):
+            trackids_module._parse_xml(xml)
+
+    def test_missing_defusedxml_is_an_error_not_a_fallback(self):
+        with mock.patch.object(trackids_module, "_safe_fromstring", None):
+            with self.assertRaises(RuntimeError) as context:
+                trackids_module._parse_xml(b"<a/>")
+        self.assertIn("defusedxml", str(context.exception))
 
 
 if __name__ == "__main__":
