@@ -80,7 +80,7 @@ services:
     networks:
       - blue-dimension
     healthcheck:
-      test: ["CMD", "netstat", "-tulnp", "|", "grep", "7700"]
+      test: ["CMD-SHELL", "netstat -uln | grep -q ':7700 '"]
       interval: 30s
       timeout: 10s
       retries: 3

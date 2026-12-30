@@ -8,7 +8,6 @@ from datetime import datetime, timezone
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
-from xml.etree import ElementTree
 
 try:
     from defusedxml.ElementTree import fromstring as _safe_fromstring
@@ -22,10 +21,18 @@ SCHEMA = "djjj.trackids.v1"
 HISTORY_NAMES = ("history", "historie", "verlauf")
 
 
-def _parse_xml(raw: bytes) -> ElementTree.Element:
-    if _safe_fromstring is not None:
-        return _safe_fromstring(raw)
-    return ElementTree.fromstring(raw)
+# defusedxml liefert Elemente des Standard-Parsers; der Typ wird hier nur als Hinweis geführt.
+Element = Any
+
+
+def _parse_xml(raw: bytes) -> Element:
+    """Rekordbox-XML nur mit defusedxml lesen (kein Rückfall auf den ungesicherten Standard-Parser)."""
+    if _safe_fromstring is None:
+        raise RuntimeError(
+            "defusedxml fehlt, Rekordbox-XML wird nicht ungeschützt gelesen. "
+            "Installieren mit: python3 -m pip install -r requirements-setprep.txt"
+        )
+    return _safe_fromstring(raw)
 
 
 def _float(value: Optional[str]) -> Optional[float]:
@@ -37,7 +44,7 @@ def _float(value: Optional[str]) -> Optional[float]:
         return None
 
 
-def _collection(root: ElementTree.Element) -> Dict[str, Dict[str, Any]]:
+def _collection(root: Element) -> Dict[str, Dict[str, Any]]:
     tracks: Dict[str, Dict[str, Any]] = {}
     collection = root.find("COLLECTION")
     if collection is None:
@@ -59,8 +66,8 @@ def _collection(root: ElementTree.Element) -> Dict[str, Dict[str, Any]]:
     return tracks
 
 
-def _history_nodes(root: ElementTree.Element) -> List[ElementTree.Element]:
-    history: List[ElementTree.Element] = []
+def _history_nodes(root: Element) -> List[Element]:
+    history: List[Element] = []
     playlists = root.find("PLAYLISTS")
     if playlists is None:
         return history
@@ -84,7 +91,7 @@ def parse_rekordbox(
         playlist = root.find("PLAYLISTS")
         sessions = [node for node in playlist.iter("NODE")] if playlist is not None else []
 
-    selected: List[Tuple[str, ElementTree.Element]] = []
+    selected: List[Tuple[str, Element]] = []
     for node in sessions:
         entries = [
             child
