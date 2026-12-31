@@ -886,6 +886,106 @@ class TestFineBands(unittest.TestCase):
         self.assertNotIn("db", payload)
 
 
+class TestAudioFormats(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        try:
+            import soundfile  # noqa: F401
+            import numpy  # noqa: F401
+        except ImportError:
+            raise unittest.SkipTest("numpy/soundfile nicht installiert")
+
+    def signal(self, seconds=4.0, rate=44100):
+        import numpy as np
+
+        t = np.arange(int(rate * seconds)) / rate
+        tone = 0.5 * np.sin(2 * np.pi * 62.0 * t) + 0.3 * np.sin(2 * np.pi * 1200.0 * t)
+        return (tone * 0.8).astype("float32"), rate
+
+    def test_aiff_matches_wav(self):
+        import soundfile
+        with tempfile.TemporaryDirectory() as directory:
+            data, rate = self.signal()
+            wav_path = Path(directory) / "ton.wav"
+            aiff_path = Path(directory) / "ton.aiff"
+            soundfile.write(str(wav_path), data, rate, format="WAV", subtype="PCM_16")
+            soundfile.write(str(aiff_path), data, rate, format="AIFF", subtype="PCM_16")
+            from_wav = waveform_module.analyze(wav_path, fps=10, include_db=False)
+            from_aiff = waveform_module.analyze(aiff_path, fps=10, include_db=False)
+        self.assertEqual(from_aiff["source"]["sample_rate"], from_wav["source"]["sample_rate"])
+        self.assertLessEqual(abs(from_aiff["frames"] - from_wav["frames"]), 2)
+        for name in ("low", "mid", "high"):
+            self.assertAlmostEqual(
+                max(from_aiff["bands"][name]), max(from_wav["bands"][name]), delta=0.05
+            )
+
+    def test_mp3_is_decoded(self):
+        import soundfile
+        with tempfile.TemporaryDirectory() as directory:
+            data, rate = self.signal(seconds=6.0)
+            mp3_path = Path(directory) / "ton.mp3"
+            soundfile.write(str(mp3_path), data, rate, format="MP3")
+            payload = waveform_module.analyze(
+                mp3_path, fps=10, bands=waveform_module.log_bands(250), include_db=False
+            )
+        self.assertEqual(payload["source"]["sample_rate"], rate)
+        self.assertGreater(payload["frames"], 10)
+        means = [
+            sum(payload["bands"][name]) / len(payload["bands"][name])
+            for name, _, _ in waveform_module.log_bands(250)
+        ]
+        peak = means.index(max(means))
+        self.assertLess(peak, 40, "Bass-Anteil muss in den unteren Bändern liegen")
+
+    def test_float_wav_falls_back_to_soundfile(self):
+        import soundfile
+        with tempfile.TemporaryDirectory() as directory:
+            data, rate = self.signal()
+            path = Path(directory) / "float.wav"
+            soundfile.write(str(path), data, rate, subtype="FLOAT")
+            samples, read_rate, channels = waveform_module.read_audio(path)
+        self.assertEqual(read_rate, rate)
+        self.assertEqual(channels, 1)
+        self.assertGreater(samples.size, 1000)
+
+    def test_unreadable_mp3_raises_clear_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "kaputt.mp3"
+            path.write_bytes(b"kein audio")
+            with self.assertRaises(ValueError) as context:
+                waveform_module.analyze(path, fps=10)
+        self.assertIn("nicht lesbar", str(context.exception))
+
+    def test_collect_audio_multiple_patterns(self):
+        import soundfile
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory) / "audio"
+            folder.mkdir()
+            data, rate = self.signal(seconds=2.0)
+            write_wav(folder / "a.wav", [(62.0, 0.5)])
+            soundfile.write(str(folder / "b.aiff"), data, rate, format="AIFF")
+            soundfile.write(str(folder / "c.mp3"), data, rate, format="MP3")
+            (folder / "notiz.txt").write_text("kein audio")
+            default = waveform_module.collect_audio(folder)
+            only_mp3 = waveform_module.collect_audio(folder, "*.mp3")
+        self.assertEqual(len(default), 3)
+        self.assertEqual([path.name for path in only_mp3], ["c.mp3"])
+
+    def test_export_directory_default_includes_all_formats(self):
+        import soundfile
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory) / "audio"
+            out = Path(directory) / "bands"
+            folder.mkdir()
+            data, rate = self.signal(seconds=2.0)
+            write_wav(folder / "a.wav", [(62.0, 0.5)])
+            soundfile.write(str(folder / "b.aiff"), data, rate, format="AIFF")
+            index = waveform_module.export_directory(folder, out, fps=10)
+        self.assertEqual(index["count"], 2)
+        self.assertEqual(index["failures"], [])
+        self.assertIn("aiff", index["pattern"])
+
+
 class TestPlayerCore(unittest.TestCase):
     def payload(self):
         return {
@@ -1070,6 +1170,84 @@ class TestCli(unittest.TestCase):
             report = json.loads(out.with_suffix(".json").read_text())
             self.assertEqual(report["stats"]["plays"], 3)
             self.assertTrue(out.with_suffix(".md").exists())
+
+
+class TestFetchFallback(unittest.TestCase):
+    def fake_curl(self, payload):
+        def runner(command, capture_output=False, check=False):
+            output = Path(command[command.index("-o") + 1])
+            output.write_bytes(payload)
+
+            class Result:
+                returncode = 0
+                stderr = b""
+
+            return Result()
+
+        return runner
+
+    def test_urllib_error_falls_back_to_curl(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "track.mp3"
+            payload = b"a" * 4096
+            with mock.patch.object(
+                fetch_index_module, "_download_urllib", side_effect=urllib.error.URLError("proxy")
+            ), mock.patch("shutil.which", return_value="/usr/bin/curl"), mock.patch(
+                "subprocess.run", side_effect=self.fake_curl(payload)
+            ):
+                result = fetch_index_module.download("abc123", target)
+            self.assertEqual(result, target)
+            self.assertEqual(target.read_bytes(), payload)
+            self.assertFalse((Path(directory) / "track.mp3.part").exists())
+
+    def test_curl_failure_reports_stderr(self):
+        class Result:
+            returncode = 6
+            stderr = b"could not resolve host"
+
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "track.mp3"
+            with mock.patch.object(
+                fetch_index_module, "_download_urllib", side_effect=urllib.error.URLError("proxy")
+            ), mock.patch("shutil.which", return_value="/usr/bin/curl"), mock.patch(
+                "subprocess.run", return_value=Result()
+            ):
+                with self.assertRaises(RuntimeError) as context:
+                    fetch_index_module.download("abc123", target)
+            self.assertIn("curl-Fehler 6", str(context.exception))
+            self.assertFalse(target.exists())
+
+    def test_html_payload_is_not_retried_with_curl(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "track.mp3"
+            with mock.patch.object(
+                fetch_index_module, "_download_urllib", return_value=b"<!DOCTYPE html><html>x</html>"
+            ), mock.patch.object(
+                fetch_index_module, "_download_curl", side_effect=AssertionError("kein Fallback erwartet")
+            ):
+                with self.assertRaises(RuntimeError) as context:
+                    fetch_index_module.download("abc123", target)
+            self.assertIn("HTML", str(context.exception))
+
+    def test_existing_file_is_kept(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "track.mp3"
+            target.write_bytes(b"b" * 2048)
+            with mock.patch.object(
+                fetch_index_module, "_download_urllib", side_effect=AssertionError("kein Netzwerkzugriff")
+            ):
+                result = fetch_index_module.download("abc123", target)
+            self.assertEqual(result.read_bytes(), b"b" * 2048)
+
+    def test_missing_curl_raises_clear_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "track.mp3"
+            with mock.patch.object(
+                fetch_index_module, "_download_urllib", side_effect=urllib.error.URLError("proxy")
+            ), mock.patch("shutil.which", return_value=None):
+                with self.assertRaises(RuntimeError) as context:
+                    fetch_index_module.download("abc123", target)
+            self.assertIn("curl nicht vorhanden", str(context.exception))
 
 
 class TestHardening(unittest.TestCase):

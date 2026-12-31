@@ -176,7 +176,7 @@ python3 tools/setprep/cli.py delta \
 | Fingerprint | `sha256(name:size:mtime)` je Audiodatei — geaenderte oder ersetzte Dateien werden neu gemessen, unveraenderte nicht |
 | `--limit N` | Budget je Lauf; der naechste Lauf setzt dort fort, wo dieser aufgehoert hat |
 | `--force` | Cache ignorieren, alles neu messen |
-| `--index` | fehlendes Audio vor der Messung laden (vorhandene Dateien uebersprungen, partieller Download ueber `.part` + Rename) |
+| `--index` | fehlendes Audio vor der Messung laden (vorhandene Dateien übersprungen, partieller Download über `.part` + Rename); blockiert die Umgebung `urllib`, wird transparent auf `curl` ausgewichen |
 | Report | `measured_now`, `skipped_cached`, `with_audio_missing`, `failures`, `review` plus Liste der Tracks ohne Audio |
 | Ergebnis-CSV | wird aus dem **gesamten** Cache geschrieben, nicht nur aus dem letzten Lauf |
 
@@ -233,11 +233,16 @@ BPM-/Phasen-Kurve durchgehend weiter, statt pro DJ neu zu starten.
 
 ```bash
 python3 tools/setprep/cli.py waveform \
-  --wav-dir ~/pool-wav \
+  --audio-dir ~/pool-audio \
   --out-dir ~/djjj/bands \
   --pool build/setprep/pool.json \
   --fps 30
 ```
+
+- **Formate direkt aus dem Ordner:** WAV (PCM über die Standardbibliothek), AIFF, MP3, FLAC über
+  `soundfile`/libsndfile — keine manuelle Konvertierung mehr. `--pattern` nimmt mehrere Glob-Muster
+  (Standard `*.wav,*.mp3,*.aiff,*.aif,*.flac`), z. B. `--pattern "*.mp3,*.aiff"`.
+  Float-WAVs und komprimierte WAVs, die `wave` nicht lesen kann, fallen automatisch auf `soundfile` zurück.
 
 - Bänder: `low` 20–200 Hz, `mid` 200–2000 Hz, `high` 2000–16000 Hz (Hann-Fenster, `n_fft=2048`,
   Bandenergie über Parseval-Summe, dB-Normierung `db_floor=-60 … db_ceiling=0` → 0..1)
@@ -246,7 +251,7 @@ python3 tools/setprep/cli.py waveform \
 - `index.json` (`djjj.bands.index.v1`) mappt Datei → `track_id`, `frames`, `sha256`
 - Track-Zuordnung per Dateiname (`Artist - Title`), Ähnlichkeitsschwelle 0.82
 
-Messwerte auf dem Referenzlauf (6-Minuten-Track, 44.1 kHz stereo, 30 fps):
+Messwerte auf dem Referenzlauf (6-Minuten-Track, 44.1 kHz stereo, 30 fps), erzeugt aus dem WAV:
 
 | Kennzahl | Wert |
 |---|---|
@@ -286,6 +291,17 @@ Messwerte am echten Track (UNER, Coyu & Edu Imbernon – „Mi Casa", 405 s, 44.
 
 Plausibilität: höchste mittlere Bandenergie bei **59–72 Hz** (Kick/Bass), 16–18 kHz bei 0,002–0,006 —
 also physikalisch stimmig. Größenordnung fürs Set: 60 Tracks à 11 MB ≈ 660 MB; mit `--fps 10` halbiert.
+
+**Direkt aus MP3 und AIFF** (gleiche Datei, keine Vor-Konvertierung):
+
+| Quelle | Frames | JSON | Zeit | Peak-Band |
+|---|---|---|---|---|
+| WAV 44,1 kHz stereo | 8 107 | 11 MB | 3,2 s | 61–63 Hz (Ø 0,445) |
+| MP3 derselben Datei | 8 107 | 11 MB | 2,3 s | 61–63 Hz (Ø 0,445) |
+| AIFF 56 s Clip | 1 127 | 1,5 MB | 0,6 s | 48–51 Hz (Ø 0,540) |
+
+MP3 vs. WAV: **maximale Bandabweichung 0,003** über alle 250 Bänder (Median 0,0008) — der Lossy-Codec
+verschiebt die Envelopes praktisch nicht. Ein Test sichert diesen Gleichlauf ab.
 
 ### TouchDesigner
 

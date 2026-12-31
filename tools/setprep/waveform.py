@@ -1,4 +1,4 @@
-"""3-Band-Wellenform (Low/Mid/High) als vorberechnetes JSON fuer TouchDesigner."""
+"""Band-Wellenform (3 oder N log-Baender) als vorberechnetes JSON fuer TouchDesigner."""
 
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ DEFAULT_N_FFT = 2048
 DEFAULT_DB_FLOOR = -60.0
 DEFAULT_DB_CEILING = 0.0
 MAX_FRAMES = 200_000
+AUDIO_PATTERNS = "*.wav,*.mp3,*.aiff,*.aif,*.flac"
 
 
 def _require_numpy() -> Any:
@@ -53,6 +54,38 @@ def _decode_pcm(raw: bytes, width: int, numpy: Any) -> Any:
         data = numpy.frombuffer(raw, dtype="<i4").astype(numpy.float32)
         return data / 2147483648.0
     raise ValueError(f"PCM-Breite {width * 8} Bit nicht unterstuetzt")
+
+
+def _read_with_soundfile(path: Path) -> Tuple[Any, int, int]:
+    """Liest AIFF/MP3/FLAC/OGG (und alles, was stdlib-WAV nicht kann) via soundfile."""
+    numpy = _require_numpy()
+    try:
+        import soundfile
+    except ImportError as error:
+        raise RuntimeError(
+            f"{Path(path).name}: {Path(path).suffix} braucht soundfile - "
+            "python3 -m pip install -r requirements-setprep.txt"
+        ) from error
+    try:
+        data, rate = soundfile.read(str(path), dtype="float32", always_2d=True)
+    except Exception as error:  # noqa: BLE001 - soundfile wirft diverse Typen
+        raise ValueError(f"{Path(path).name}: Audio nicht lesbar ({error})") from error
+    if data.size == 0:
+        raise ValueError(f"{Path(path).name}: keine Audio-Frames")
+    channels = int(data.shape[1])
+    samples = data.mean(axis=1).astype(numpy.float32)
+    return samples, int(rate), channels
+
+
+def read_audio(path: Path) -> Tuple[Any, int, int]:
+    """PCM-WAV ueber die Standardbibliothek, alle anderen Formate ueber soundfile."""
+    path = Path(path)
+    if path.suffix.lower() == ".wav":
+        try:
+            return read_wav(path)
+        except (wave.Error, ValueError):
+            return _read_with_soundfile(path)
+    return _read_with_soundfile(path)
 
 
 def read_wav(path: Path) -> Tuple[Any, int, int]:
@@ -152,7 +185,7 @@ def analyze(
     if fps <= 0:
         raise ValueError("fps muss groesser 0 sein")
     numpy = _require_numpy()
-    samples, rate, channels = read_wav(path)
+    samples, rate, channels = read_audio(path)
     if samples.size == 0:
         raise ValueError(f"{path.name}: keine Audio-Frames")
     if rate < 4000:
@@ -249,22 +282,34 @@ def write_atomic(payload: Any, target: Path) -> Path:
     return target
 
 
+def collect_audio(directory: Path, pattern: str = AUDIO_PATTERNS) -> List[Path]:
+    """Sammelt Audiodateien; `pattern` darf mehrere Glob-Muster enthalten (Komma/Leerzeichen)."""
+    raw = str(pattern or AUDIO_PATTERNS).replace(",", " ").split()
+    found = set()
+    for item in raw:
+        for path in Path(directory).glob(item):
+            if path.is_file():
+                found.add(path)
+    return sorted(found)
+
+
 def export_directory(
     wav_dir: Path,
     out_dir: Path,
     pool: Optional[Dict[str, Any]] = None,
     fps: int = DEFAULT_FPS,
-    pattern: str = "*.wav",
+    pattern: str = AUDIO_PATTERNS,
     db_floor: float = DEFAULT_DB_FLOOR,
     bands: Sequence[Tuple[str, float, float]] = DEFAULT_BANDS,
     include_db: bool = True,
 ) -> Dict[str, Any]:
-    """Analysiert alle WAVs eines Ordners und schreibt JSON plus Index-Manifest."""
-    files = sorted(Path(wav_dir).glob(pattern))
+    """Analysiert alle Audio-Dateien eines Ordners und schreibt JSON plus Index-Manifest."""
+    files = collect_audio(Path(wav_dir), pattern)
     index: Dict[str, Any] = {
         "schema": "djjj.bands.index.v1",
         "generated_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
         "fps": fps,
+        "pattern": pattern,
         "band_edges": [
             {"name": name, "low_hz": low, "high_hz": high} for name, low, high in bands
         ],

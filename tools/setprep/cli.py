@@ -167,7 +167,7 @@ def command_waveform(args: argparse.Namespace) -> int:
     fps = args.fps if args.fps is not None else waveform_module.default_fps(len(bands))
     include_db = not args.no_db
     index = waveform_module.export_directory(
-        Path(args.wav_dir),
+        Path(args.audio_dir),
         Path(args.out_dir),
         pool=pool,
         fps=fps,
@@ -274,13 +274,20 @@ def build_parser() -> argparse.ArgumentParser:
     measure_parser.set_defaults(func=command_measure)
 
     waveform_parser = subparsers.add_parser("waveform", help="Band-Envelopes als JSON exportieren")
-    waveform_parser.add_argument("--wav-dir", required=True)
+    waveform_parser.add_argument(
+        "--audio-dir", "--wav-dir", dest="audio_dir", required=True,
+        help="Ordner mit WAV/AIFF/MP3/FLAC (--wav-dir bleibt als Alias)",
+    )
     waveform_parser.add_argument("--out-dir", required=True)
     waveform_parser.add_argument("--pool", default=None)
     waveform_parser.add_argument(
         "--fps", type=int, default=None, help="Standard: 30, ab 33 Bändern 20"
     )
-    waveform_parser.add_argument("--pattern", default="*.wav")
+    waveform_parser.add_argument(
+        "--pattern",
+        default=waveform_module.AUDIO_PATTERNS,
+        help="Glob-Muster, mehrere per Komma: *.wav,*.mp3,*.aiff",
+    )
     waveform_parser.add_argument("--db-floor", type=float, default=waveform_module.DEFAULT_DB_FLOOR)
     waveform_parser.add_argument(
         "--bands", type=int, default=None, help="Anzahl log-verteilter Bänder, z. B. 250"

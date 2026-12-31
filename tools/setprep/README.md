@@ -9,10 +9,10 @@ TrackIDs aus der Rekordbox-History auswerten.
 | `cli.py` | Einstieg: `pool`, `plan`, `waveform`, `trackids` |
 | `pool.py` | CSV-Import (BPM/Key) und `--index`-Import aus Drive-/Library-Listen, Header-Aliase, Flags, Bewaehrt-Markierung |
 | `plan.py` | Phasen, B2B-Bloecke, 70/30, Camelot-/BPM-Validierung, Markdown |
-| `waveform.py` | Band-Envelopes (numpy): 3 Bänder oder `--bands 250` log-Bänder, plus Index-Manifest |
+| `waveform.py` | Band-Envelopes (numpy) aus WAV/AIFF/MP3/FLAC: 3 Bänder oder `--bands 250` log-Bänder, plus Index-Manifest |
 | `player_core.py` | Laden/Interpolieren/Clamping der Envelopes (stdlib, getestet) |
 | `analyze.py` | Key/BPM-Heuristik (Chromagramm + Comb-Filter), CSV-Anreicherung, Qualitätstor |
-| `fetch_index.py` | Audio aus einem Drive-/Library-Index laden (link-freigegebene Dateien) |
+| `fetch_index.py` | Audio aus einem Drive-/Library-Index laden (link-freigegebene Dateien, urllib mit curl-Fallback) |
 | `delta.py` | Delta-Messung mit JSONL-Cache, Fingerprints, `--limit`-Fortsetzung und Auto-Fetch |
 | `measure.py` | Messliste (Markdown) der Tracks ohne Key/BPM, sortiert und mit Ordnerverteilung |
 | `trackids.py` | Rekordbox-History/Text-Tracklist, Matching, Plan-Abweichung |
