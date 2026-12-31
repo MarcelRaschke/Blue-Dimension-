@@ -175,6 +175,7 @@ def command_waveform(args: argparse.Namespace) -> int:
         db_floor=args.db_floor,
         bands=bands,
         include_db=include_db,
+        quantize=args.quantize,
     )
     print(
         f"Waveform: {index['count']} Track(s) exportiert, {len(bands)} Bänder "
@@ -296,6 +297,10 @@ def build_parser() -> argparse.ArgumentParser:
     waveform_parser.add_argument("--band-fmax", type=float, default=18000.0)
     waveform_parser.add_argument(
         "--no-db", action="store_true", help="dB-Block weglassen (halbiert die Dateigröße)"
+    )
+    waveform_parser.add_argument(
+        "--quantize", type=int, default=None,
+        help="Serien als ganze Zahlen 0..N speichern (z. B. 1000) - rund ein Drittel der Dateigröße",
     )
     waveform_parser.set_defaults(func=command_waveform)
 

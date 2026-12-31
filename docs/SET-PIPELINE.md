@@ -176,7 +176,7 @@ python3 tools/setprep/cli.py delta \
 | Fingerprint | `sha256(name:size:mtime)` je Audiodatei — geaenderte oder ersetzte Dateien werden neu gemessen, unveraenderte nicht |
 | `--limit N` | Budget je Lauf; der naechste Lauf setzt dort fort, wo dieser aufgehoert hat |
 | `--force` | Cache ignorieren, alles neu messen |
-| `--index` | fehlendes Audio vor der Messung laden (vorhandene Dateien übersprungen, partieller Download über `.part` + Rename); blockiert die Umgebung `urllib`, wird transparent auf `curl` ausgewichen |
+| `--index` | fehlendes Audio vor der Messung laden (vorhandene Dateien übersprungen, partieller Download über `.part` + Rename); blockiert die Umgebung `urllib`, wird transparent auf `curl` ausgewichen — der Grund wird gesammelt und am Ende als Hinweis ausgegeben (`FALLBACKS`) |
 | Report | `measured_now`, `skipped_cached`, `with_audio_missing`, `failures`, `review` plus Liste der Tracks ohne Audio |
 | Ergebnis-CSV | wird aus dem **gesamten** Cache geschrieben, nicht nur aus dem letzten Lauf |
 
@@ -278,6 +278,8 @@ python3 tools/setprep/cli.py waveform \
   Bänder unterhalb von ~100 Hz dauerhaft 0.
 - **Automatische Frame-Rate:** ab 33 Bändern 20 fps statt 30 (`--fps` übersteuert), weil feine Bänder
   sonst unnötig groß werden.
+- **`--quantize N`:** Serien als ganze Zahlen `0..N` (`analysis.quantize` dokumentiert den Teiler);
+  Player, TD-Wrapper und Canvas teilen automatisch. Maximaler Fehler `0,5 / N`, bei `N=1000` also 0,0005.
 - `analysis.band_edges` beschreibt jedes Band mit `name`, `low_hz`, `high_hz`; alle Verbraucher lesen
   die Bandnamen daraus, nicht aus einer festen Liste.
 
@@ -287,7 +289,13 @@ Messwerte am echten Track (UNER, Coyu & Edu Imbernon – „Mi Casa", 405 s, 44.
 |---|---|---|---|
 | 3 Bänder @ 30 fps, mit dB | 12 161 | 568 KB | 1,2 s |
 | **250 Bänder @ 20 fps, ohne dB** | 8 107 | **11 MB** | 3,2 s |
+| 250 Bänder @ 20 fps, `--quantize 1000` | 8 107 | 5,6 MB | 2,4 s |
 | 250 Bänder @ 10 fps, ohne dB | 4 053 | 5,3 MB | 1,6 s |
+| **250 Bänder @ 10 fps, `--quantize 1000`** | 4 053 | **2,8 MB** | 1,7 s |
+
+Quantisierung halbiert die Datei (JSON-Ziffern statt `0.4446`), nicht auf ein Drittel — der große Hebel
+ist die Frame-Rate. Kombination 10 fps + `--quantize 1000` ergibt 2,8 MB pro Track (60 Slots ≈ 170 MB)
+bei einem Fehler von maximal 0,0005.
 
 Plausibilität: höchste mittlere Bandenergie bei **59–72 Hz** (Kick/Bass), 16–18 kHz bei 0,002–0,006 —
 also physikalisch stimmig. Größenordnung fürs Set: 60 Tracks à 11 MB ≈ 660 MB; mit `--fps 10` halbiert.
@@ -318,8 +326,15 @@ Die Kanalnamen folgen dem bestehenden `ch_ai_*`-Schema, damit `particle_system.t
 `volumetric_renderer.tox` die Bänder ohne Umbau als Uniforms konsumieren können
 (siehe `DJJJ-TOX-Prototype-Build-Guide.md`).
 
-**Status:** `player_core` (Laden, Interpolation, Clamping, Ducking-Trigger, beliebig viele Bänder)
-ist unit-getestet;
+**Offline-Generalprobe:** `TestTouchDesignerWrapper` führt den DAT-Code mit einem CHOP-Stub aus
+(`op`, `absTime` ersetzt) und prüft: 252 Kanäle für 250-Band-Dateien, klassische 5 Kanäle für 3-Band-Dateien,
+Kanalwerte identisch zu `player_core.levels`, `ch_playhead` folgt der Wiedergabezeit. Mit der echten Datei
+(`Mi Casa`, 250 Bänder, quantisiert): 252 Kanäle, `ch_playhead` 90,0 s, `ch_rms` 0,775, Ø Bass-Bänder 0,458
+gegen Ø Höhen 0,061 — plausibel getrennt. Das ersetzt **nicht** den Lauf am Rig (CHOP-Performance,
+Signal-Routing, TOX-Verdrahtung).
+
+**Status:** `player_core` (Laden, Interpolation, Clamping, Ducking-Trigger, beliebig viele Bänder,
+quantisierte Serien) und der Wrapper-Aufbau sind unit-getestet;
 der TD-Wrapper ist syntaxgeprüft, aber noch nicht auf dem Show-Rig verifiziert – erster Lauf
 gehört in die Generalprobe, nicht in die Sendung.
 

@@ -25,6 +25,12 @@ def channels(payload: Dict[str, Any]) -> tuple:
     return band_names(payload) + ("rms",)
 
 
+def scale(payload: Dict[str, Any]) -> float:
+    """Teiler für quantisierte Serien; 1.0 bei Fließkomma-Payloads."""
+    quantize = (payload.get("analysis") or {}).get("quantize")
+    return float(quantize) if quantize else 1.0
+
+
 def _clamp(value: float) -> float:
     return 0.0 if value < 0.0 else 1.0 if value > 1.0 else float(value)
 
@@ -76,14 +82,15 @@ def sample_frame(payload: Dict[str, Any], index: int) -> Dict[str, float]:
     high_index = min(low_index + 1, frames - 1)
     blend = position - low_index
     result: Dict[str, float] = {}
+    factor = scale(payload)
     for name in band_names(payload):
         series: Sequence[float] = payload["bands"][name]
-        a = float(series[low_index])
-        b = float(series[high_index])
+        a = float(series[low_index]) / factor
+        b = float(series[high_index]) / factor
         result[name] = _clamp(a + (b - a) * blend)
     rms_series: Sequence[float] = payload["rms"]
-    a_rms = float(rms_series[low_index])
-    b_rms = float(rms_series[high_index])
+    a_rms = float(rms_series[low_index]) / factor
+    b_rms = float(rms_series[high_index]) / factor
     result["rms"] = _clamp(a_rms + (b_rms - a_rms) * blend)
     return result
 

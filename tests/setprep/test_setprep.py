@@ -3,6 +3,7 @@ import math
 import struct
 import sys
 import tempfile
+import types
 import unittest
 import urllib.error
 import wave
@@ -986,6 +987,154 @@ class TestAudioFormats(unittest.TestCase):
         self.assertIn("aiff", index["pattern"])
 
 
+class TestQuantize(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        try:
+            import numpy  # noqa: F401
+        except ImportError:
+            raise unittest.SkipTest("numpy nicht installiert")
+
+    def build(self, directory, quantize=None):
+        target = Path(directory) / "ton.wav"
+        write_wav(target, [(62.0, 0.8), (1200.0, 0.4)])
+        return waveform_module.analyze(
+            target, fps=10, include_db=False, quantize=quantize
+        )
+
+    def test_quantized_series_are_integers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            payload = self.build(directory, quantize=1000)
+        self.assertEqual(payload["analysis"]["quantize"], 1000)
+        for series in payload["bands"].values():
+            self.assertTrue(all(isinstance(value, int) for value in series[:50]))
+            self.assertLessEqual(max(series), 1000)
+            self.assertGreaterEqual(min(series), 0)
+
+    def test_player_restores_scale(self):
+        with tempfile.TemporaryDirectory() as directory:
+            raw = self.build(directory)
+            quantized = self.build(directory, quantize=1000)
+            raw_path = Path(directory) / "raw.bands.json"
+            quantized_path = Path(directory) / "q.bands.json"
+            raw_path.write_text(json.dumps(raw), encoding="utf-8")
+            quantized_path.write_text(json.dumps(quantized), encoding="utf-8")
+            raw_loaded = player_core.load_bands(raw_path)
+            quantized_loaded = player_core.load_bands(quantized_path)
+            a = player_core.sample_frame(raw_loaded, 5)
+            b = player_core.sample_frame(quantized_loaded, 5)
+        self.assertEqual(player_core.scale(quantized_loaded), 1000.0)
+        self.assertEqual(player_core.scale(raw_loaded), 1.0)
+        for name in ("low", "mid", "high", "rms"):
+            self.assertAlmostEqual(a[name], b[name], delta=0.001)
+
+    def test_cli_quantize_passthrough(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory) / "audio"
+            out = Path(directory) / "bands"
+            folder.mkdir()
+            write_wav(folder / "Quant.wav", [(80.0, 0.7)])
+            code = cli.main(
+                [
+                    "waveform",
+                    "--audio-dir", str(folder),
+                    "--out-dir", str(out),
+                    "--quantize", "500",
+                    "--fps", "10",
+                ]
+            )
+            self.assertEqual(code, 0)
+            index = json.loads((out / "index.json").read_text())
+            payload = json.loads((out / index["entries"][0]["bands_file"]).read_text())
+        self.assertEqual(payload["analysis"]["quantize"], 500)
+        self.assertTrue(all(value <= 500 for value in payload["bands"]["low"]))
+
+
+class TestTouchDesignerWrapper(unittest.TestCase):
+    """Prueft den TD-Wrapper offline: Kanalaufbau und Werte gegen einen CHOP-Stub."""
+
+    class FakeChop:
+        def __init__(self):
+            self.channels = {}
+            self.par = types.SimpleNamespace(label="")
+
+        def channel(self, name):
+            return self.channels.get(name)
+
+        def appendChan(self, name):
+            self.channels[name] = 0.0
+
+        def __setitem__(self, name, value):
+            self.channels[name] = value
+
+    def load_wrapper(self):
+        self.chop = self.FakeChop()
+        dat = Path(__file__).resolve().parents[2] / "tools/setprep/touchdesigner/band_player_dat.py"
+        namespace = {
+            "__name__": "band_player_dat",
+            "op": lambda name: self.chop,
+            "absTime": types.SimpleNamespace(seconds=0.0),
+        }
+        exec(compile(dat.read_text(encoding="utf-8"), str(dat), "exec"), namespace)
+        return namespace
+
+    def payload_file(self, directory, bands, quantize=None):
+        target = Path(directory) / "ton.wav"
+        write_wav(target, [(62.0, 0.8), (1200.0, 0.4)])
+        payload = waveform_module.analyze(
+            target, fps=10, bands=bands, include_db=False, quantize=quantize
+        )
+        path = Path(directory) / "ton.bands.json"
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        return path, payload
+
+    @unittest.skipIf(numpy is None, "numpy nicht installiert")
+    def test_250_band_channels_are_created(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path, payload = self.payload_file(
+                directory, waveform_module.log_bands(250), quantize=1000
+            )
+            module = self.load_wrapper()
+            player = module["BandPlayer"](None)
+            player.load(path)
+        channels = set(self.chop.channels)
+        self.assertEqual(len(channels), 252)
+        self.assertIn("ch_b000", channels)
+        self.assertIn("ch_b249", channels)
+        self.assertIn("ch_rms", channels)
+        self.assertIn("ch_playhead", channels)
+
+    @unittest.skipIf(numpy is None, "numpy nicht installiert")
+    def test_frame_write_matches_player_core(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path, payload = self.payload_file(
+                directory, waveform_module.log_bands(250), quantize=1000
+            )
+            module = self.load_wrapper()
+            player = module["BandPlayer"](None)
+            player.load(path)
+            player.play(0.0)
+            module["absTime"].seconds = 3.0
+            player.onFrameStart(0)
+            expected = player_core.levels(payload, 3.0)
+        for name in player_core.band_names(payload):
+            self.assertAlmostEqual(self.chop.channels["ch_" + name], expected[name], places=4)
+        self.assertAlmostEqual(self.chop.channels["ch_playhead"], 3.0, places=3)
+        self.assertAlmostEqual(self.chop.channels["ch_rms"], expected["rms"], places=4)
+
+    @unittest.skipIf(numpy is None, "numpy nicht installiert")
+    def test_three_band_channels_stay_classic(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path, payload = self.payload_file(directory, waveform_module.DEFAULT_BANDS)
+            module = self.load_wrapper()
+            player = module["BandPlayer"](None)
+            player.load(path)
+        self.assertEqual(
+            set(self.chop.channels),
+            {"ch_low", "ch_mid", "ch_high", "ch_rms", "ch_playhead"},
+        )
+
+
 class TestPlayerCore(unittest.TestCase):
     def payload(self):
         return {
@@ -1238,6 +1387,39 @@ class TestFetchFallback(unittest.TestCase):
             ):
                 result = fetch_index_module.download("abc123", target)
             self.assertEqual(result.read_bytes(), b"b" * 2048)
+
+    def test_successful_fallback_is_recorded(self):
+        fetch_index_module.FALLBACKS.clear()
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "track.mp3"
+            with mock.patch.object(
+                fetch_index_module, "_download_urllib", side_effect=urllib.error.URLError("proxy down")
+            ), mock.patch("shutil.which", return_value="/usr/bin/curl"), mock.patch(
+                "subprocess.run", side_effect=self.fake_curl(b"c" * 2048)
+            ):
+                fetch_index_module.download("abc123", target)
+        self.assertEqual(len(fetch_index_module.FALLBACKS), 1)
+        self.assertIn("URLError", fetch_index_module.FALLBACKS[0]["urllib"])
+        self.assertIn("proxy down", fetch_index_module.FALLBACKS[0]["urllib"])
+
+    def test_curl_failure_mentions_urllib_cause(self):
+        class Result:
+            returncode = 6
+            stderr = b"could not resolve host"
+
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "track.mp3"
+            with mock.patch.object(
+                fetch_index_module, "_download_urllib", side_effect=urllib.error.URLError("proxy down")
+            ), mock.patch("shutil.which", return_value="/usr/bin/curl"), mock.patch(
+                "subprocess.run", return_value=Result()
+            ):
+                with self.assertRaises(RuntimeError) as context:
+                    fetch_index_module.download("abc123", target)
+        message = str(context.exception)
+        self.assertIn("curl-Fehler 6", message)
+        self.assertIn("urllib: URLError", message)
+        self.assertIn("proxy down", message)
 
     def test_missing_curl_raises_clear_error(self):
         with tempfile.TemporaryDirectory() as directory:

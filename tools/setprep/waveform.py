@@ -172,6 +172,14 @@ def _normalize(db_values: Any, db_floor: float, db_ceiling: float, numpy: Any) -
     return numpy.clip((db_values - db_floor) / span, 0.0, 1.0)
 
 
+def _series(values: Any, quantize: Optional[int], numpy: Any) -> List[float]:
+    """Serie als Liste; mit `quantize` als ganze Zahl 0..quantize (spart rund zwei Drittel Groesse)."""
+    if quantize:
+        scale = float(quantize)
+        return [int(round(float(value) * scale)) for value in values]
+    return [round(float(value), 4) for value in values]
+
+
 def analyze(
     path: Path,
     fps: int = DEFAULT_FPS,
@@ -180,6 +188,7 @@ def analyze(
     db_floor: float = DEFAULT_DB_FLOOR,
     db_ceiling: float = DEFAULT_DB_CEILING,
     include_db: bool = True,
+    quantize: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Berechnet Band-Envelopes (0..1) je Frame sowie Gesamt-RMS."""
     if fps <= 0:
@@ -243,11 +252,13 @@ def analyze(
         "frames": frame_count,
         "duration_s": round(samples.size / rate, 3),
         "bands": {
-            name: [round(float(value), 4) for value in normalized[index]]
+            name: _series(normalized[index], quantize, numpy)
             for index, (name, _, _) in enumerate(bands)
         },
-        "rms": [round(float(value), 4) for value in rms],
+        "rms": _series(rms, quantize, numpy),
     }
+    if quantize:
+        payload["analysis"]["quantize"] = int(quantize)
     if include_db:
         payload["db"] = {
             name: [round(float(value), 2) for value in db[index]]
@@ -302,6 +313,7 @@ def export_directory(
     db_floor: float = DEFAULT_DB_FLOOR,
     bands: Sequence[Tuple[str, float, float]] = DEFAULT_BANDS,
     include_db: bool = True,
+    quantize: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Analysiert alle Audio-Dateien eines Ordners und schreibt JSON plus Index-Manifest."""
     files = collect_audio(Path(wav_dir), pattern)
@@ -318,7 +330,14 @@ def export_directory(
     failures: List[Dict[str, str]] = []
     for path in files:
         try:
-            payload = analyze(path, fps=fps, db_floor=db_floor, bands=bands, include_db=include_db)
+            payload = analyze(
+                path,
+                fps=fps,
+                db_floor=db_floor,
+                bands=bands,
+                include_db=include_db,
+                quantize=quantize,
+            )
         except (ValueError, RuntimeError) as error:
             failures.append({"file": path.name, "error": str(error)})
             continue

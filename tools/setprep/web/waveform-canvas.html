@@ -204,7 +204,7 @@ function spectrogram(track) {
     const frame = Math.min(track.frames - 1, Math.floor(x * step));
     for (let y = 0; y < rows; y += 1) {
       const band = track.bands[rows - 1 - y];
-      const value = Math.max(0, Math.min(1, (band.values && band.values[frame]) || 0));
+      const value = Math.max(0, Math.min(1, (band.values && band.values[frame]) / track.scale || 0));
       const [r, g, b] = heat(value);
       const offset = (y * cols + x) * 4;
       image.data[offset] = r;
@@ -238,7 +238,7 @@ function drawGrid(ctx, w, h, lanes = 3) {
   }
 }
 
-function drawLane(ctx, values, color, laneIndex, lanes, w, h) {
+function drawLane(ctx, values, color, laneIndex, lanes, w, h, scale = 1) {
   const laneHeight = h / lanes;
   const top = laneIndex * laneHeight;
   const mid = top + laneHeight / 2;
@@ -252,12 +252,12 @@ function drawLane(ctx, values, color, laneIndex, lanes, w, h) {
   ctx.moveTo(0, mid);
   for (let x = 0; x < w; x += 1) {
     const index = Math.min(values.length - 1, Math.floor(x * step));
-    const value = Math.max(0, Math.min(1, values[index] || 0));
+    const value = Math.max(0, Math.min(1, (values[index] || 0) / scale));
     ctx.lineTo(x, mid - value * amplitude);
   }
   for (let x = w - 1; x >= 0; x -= 1) {
     const index = Math.min(values.length - 1, Math.floor(x * step));
-    const value = Math.max(0, Math.min(1, values[index] || 0));
+    const value = Math.max(0, Math.min(1, (values[index] || 0) / scale));
     ctx.lineTo(x, mid + value * amplitude);
   }
   ctx.closePath();
@@ -267,7 +267,7 @@ function drawLane(ctx, values, color, laneIndex, lanes, w, h) {
   ctx.beginPath();
   for (let x = 0; x < w; x += 1) {
     const index = Math.min(values.length - 1, Math.floor(x * step));
-    const value = Math.max(0, Math.min(1, values[index] || 0));
+    const value = Math.max(0, Math.min(1, (values[index] || 0) / scale));
     const y = mid - value * amplitude;
     if (x === 0) ctx.moveTo(x, y);
     else ctx.lineTo(x, y);
@@ -299,7 +299,7 @@ function draw() {
 
   if (lanes.length <= MAX_LANES) {
     lanes.forEach((lane, index) => {
-      drawLane(ctx, track.bands[index].values, lane.color, index, lanes.length, w, h);
+      drawLane(ctx, track.bands[index].values, lane.color, index, lanes.length, w, h, track.scale);
     });
   } else {
     const image = spectrogram(track);
@@ -336,6 +336,7 @@ function normalise(payload) {
     fps,
     frames: payload.frames,
     duration: Number(payload.duration_s) || payload.frames / fps,
+    scale: Number(payload.analysis && payload.analysis.quantize) || 1,
     bands,
     spectro: null,
   };
@@ -370,7 +371,7 @@ function selectTrack(index) {
   el("play").textContent = "Play";
   const track = state.current;
   el("schema").textContent = `${track.name} · ${track.frames} Frames @ ${track.fps} fps · ${track.bands.length} Bänder`;
-  const mean = (values) => (values.length ? values.reduce((sum, v) => sum + v, 0) / values.length : 0);
+  const mean = (values) => (values.length ? values.reduce((sum, v) => sum + v, 0) / values.length / track.scale : 0);
   if (track.bands.length <= MAX_LANES) {
     el("stats").textContent = track.bands
       .map((band) => `${band.key} ${mean(band.values).toFixed(2)}`)
