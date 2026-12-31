@@ -1,15 +1,23 @@
-"""Audio-Dateien eines Drive-/Library-Index herunterladen (nur link-freigegebene Dateien)."""
+"""Audio-Dateien eines Drive-/Library-Index herunterladen (nur link-freigegebene Dateien).
+
+Primaer ueber urllib; blockiert die Umgebung urllib (Proxy, der die Verbindung schliesst,
+waehrend curl funktioniert), wird transparent auf `curl` ausgewichen.
+"""
 
 from __future__ import annotations
 
 import argparse
 import re
+import shutil
+import subprocess
 import sys
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 USER_AGENT = "Mozilla/5.0 (compatible; setprep-fetch/1.0)"
+FALLBACKS: List[Dict[str, str]] = []
 BASE = "https://drive.google.com/uc?export=download&id="
 DRIVE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
 
@@ -46,6 +54,29 @@ def download(drive_id: str, target: Path, timeout: float = 120.0) -> Path:
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.exists() and target.stat().st_size > 0:
         return target
+    try:
+        payload = _download_urllib(drive_id, timeout)
+    except (urllib.error.URLError, ConnectionError, TimeoutError) as error:
+        result = _download_curl(drive_id, target, timeout, cause=error)
+        FALLBACKS.append(
+            {"file": target.name, "urllib": f"{type(error).__name__}: {error}"}
+        )
+        return result
+    _validate(payload, target.name)
+    temporary = target.with_suffix(target.suffix + ".part")
+    temporary.write_bytes(payload)
+    temporary.replace(target)
+    return target
+
+
+def _validate(payload: bytes, name: str) -> None:
+    if payload[:15].lstrip().lower().startswith(b"<!doctype html"):
+        raise RuntimeError(f"{name}: Drive liefert HTML statt Audio (nicht freigegeben?)")
+    if len(payload) < 1024:
+        raise RuntimeError(f"{name}: nur {len(payload)} Bytes - Shortcut oder Platzhalter")
+
+
+def _download_urllib(drive_id: str, timeout: float) -> bytes:
     opener = _https_only_opener()
     request = urllib.request.Request(BASE + drive_id, headers={"User-Agent": USER_AGENT})
     with opener.open(request, timeout=timeout) as response:
@@ -56,12 +87,38 @@ def download(drive_id: str, target: Path, timeout: float = 120.0) -> Path:
         request = urllib.request.Request(confirm_url, headers={"User-Agent": USER_AGENT})
         with opener.open(request, timeout=timeout) as response:
             payload = response.read()
-    if payload[:15].lstrip().lower().startswith(b"<!doctype html"):
-        raise RuntimeError(f"{target.name}: Drive liefert HTML statt Audio (nicht freigegeben?)")
-    if len(payload) < 1024:
-        raise RuntimeError(f"{target.name}: nur {len(payload)} Bytes - Shortcut oder Platzhalter")
+    return payload
+
+
+def _download_curl(
+    drive_id: str,
+    target: Path,
+    timeout: float,
+    cause: Optional[BaseException] = None,
+) -> Path:
+    reason = f" (urllib: {type(cause).__name__}: {cause})" if cause is not None else ""
+    curl = shutil.which("curl")
+    if curl is None:
+        raise RuntimeError(
+            f"{target.name}: urllib-Download fehlgeschlagen{reason} und curl nicht vorhanden"
+        )
     temporary = target.with_suffix(target.suffix + ".part")
-    temporary.write_bytes(payload)
+    result = subprocess.run(
+        [
+            curl, "-sSL", "--retry", "2", "--max-time", str(int(timeout)),
+            "-o", str(temporary), BASE + drive_id,
+        ],
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        temporary.unlink(missing_ok=True)
+        detail = result.stderr.decode("utf-8", "replace").strip()[:200]
+        raise RuntimeError(
+            f"{target.name}: curl-Fehler {result.returncode}{reason}: {detail}"
+        )
+    payload = temporary.read_bytes() if temporary.exists() else b""
+    _validate(payload, target.name)
     temporary.replace(target)
     return target
 
@@ -130,6 +187,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             failures += 1
             print(f"fail {row['filename']}: {error}", file=sys.stderr)
     print(f"{len(chosen) - failures}/{len(chosen)} Dateien in {args.out_dir}")
+    if FALLBACKS:
+        reasons = sorted({item["urllib"] for item in FALLBACKS})
+        print(
+            f"Hinweis: {len(FALLBACKS)} Download(s) über curl-Fallback; urllib meldete: "
+            + "; ".join(reasons),
+            file=sys.stderr,
+        )
     return 0 if failures == 0 else 1
 
 

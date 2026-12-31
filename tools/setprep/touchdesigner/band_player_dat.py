@@ -1,10 +1,12 @@
-"""TouchDesigner Text DAT: 3-Band-JSON auf CHOP-Kanaele mappen.
+"""TouchDesigner Text DAT: Band-JSON auf CHOP-Kanaele mappen.
 
 Einsatz: Text DAT im TOX `audio_analysis`, Execute DAT mit `onFrameStart` ruft
 `op('band_player').module.BandPlayer.me.onFrameStart(frame)`.
 
 Kanaele (kompatibel zum bestehenden ch_ai_*-Schema):
-  ch_low, ch_mid, ch_high (0..1), ch_rms (0..1), ch_bands_playhead (Sekunden)
+  3-Band-Datei:   ch_low, ch_mid, ch_high, ch_rms, ch_playhead
+  250-Band-Datei: ch_b000 ... ch_b249, ch_rms, ch_playhead
+  Namen kommen aus `analysis.band_edges` des JSON, nicht aus einer festen Liste.
 
 OSC (optional, Adressen analog zu /djjj/ai/*):
   /djjj/bands/load   s      Pfad zur *.bands.json
@@ -39,8 +41,13 @@ class BandPlayer:
     def chop(self):
         return op(CHOP_NAME)
 
+    def channel_names(self):
+        if self.payload is None:
+            return player_core.CHANNELS
+        return player_core.channels(self.payload)
+
     def ensure_channels(self, chop):
-        for name in player_core.CHANNELS + ("playhead",):
+        for name in self.channel_names() + ("playhead",):
             channel = CHANNEL_PREFIX + name
             if chop.channel(channel) is None:
                 chop.appendChan(channel)
@@ -88,7 +95,7 @@ class BandPlayer:
         if chop is None:
             return
         self.ensure_channels(chop)
-        for name in player_core.CHANNELS:
+        for name in self.channel_names():
             chop[CHANNEL_PREFIX + name] = values[name]
         chop[CHANNEL_PREFIX + "playhead"] = playhead
 
