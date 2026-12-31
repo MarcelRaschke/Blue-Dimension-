@@ -13,6 +13,9 @@ TrackIDs aus der Rekordbox-History auswerten.
 | `player_core.py` | Laden/Interpolieren/Clamping der Envelopes (stdlib, getestet) |
 | `analyze.py` | Key/BPM-Heuristik (Chromagramm + Comb-Filter), CSV-Anreicherung, Qualitätstor |
 | `fetch_index.py` | Audio aus einem Drive-/Library-Index laden (link-freigegebene Dateien, urllib mit curl-Fallback) |
+| `calibrate.py` | Key/BPM gegen Referenz-CSV prüfen, Key-Varianten vergleichen, Empfehlung ableiten |
+| `bench.py` | Per-Frame-Kosten des Band-Players (Sampling + CHOP-Schreiben) für die Rig-Abschätzung |
+| `weekly.py` | Wochenroutine: Delta → angereicherte CSV → Pool → Set-Plan, mit Kurzbericht |
 | `delta.py` | Delta-Messung mit JSONL-Cache, Fingerprints, `--limit`-Fortsetzung und Auto-Fetch |
 | `measure.py` | Messliste (Markdown) der Tracks ohne Key/BPM, sortiert und mit Ordnerverteilung |
 | `trackids.py` | Rekordbox-History/Text-Tracklist, Matching, Plan-Abweichung |

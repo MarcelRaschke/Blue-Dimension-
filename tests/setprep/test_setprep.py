@@ -15,6 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/setprep"))
 import cli
 import keys
 import analyze as analyze_module
+import bench as bench_module
+import calibrate as calibrate_module
 import delta as delta_module
 import fetch_index as fetch_index_module
 import measure as measure_module
@@ -23,6 +25,7 @@ import player_core
 import pool as pool_module
 import trackids as trackids_module
 import waveform as waveform_module
+import weekly as weekly_module
 
 try:
     import numpy
@@ -1133,6 +1136,177 @@ class TestTouchDesignerWrapper(unittest.TestCase):
             set(self.chop.channels),
             {"ch_low", "ch_mid", "ch_high", "ch_rms", "ch_playhead"},
         )
+
+
+class TestCalibrate(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        try:
+            import soundfile  # noqa: F401
+            import numpy  # noqa: F401
+        except ImportError:
+            raise unittest.SkipTest("numpy/soundfile nicht installiert")
+
+    def test_load_references_with_aliases(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "refs.csv"
+            path.write_text(
+                "Datei;Tonart;Tempo\nAlpha.wav;8B;124\nBeta.wav;A minor;120,5\n",
+                encoding="utf-8",
+            )
+            rows = calibrate_module.load_references(path)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]["key_camelot"], "8B")
+        self.assertEqual(rows[0]["bpm_value"], 124.0)
+        self.assertEqual(rows[1]["key_camelot"], "8A")
+        self.assertAlmostEqual(rows[1]["bpm_value"], 120.5)
+
+    def test_score_key(self):
+        self.assertTrue(calibrate_module.score_key("8A", "8A")["exact"])
+        compatible = calibrate_module.score_key("9A", "8A")
+        self.assertFalse(compatible["exact"])
+        self.assertTrue(compatible["compatible"])
+        confused = calibrate_module.score_key("8B", "8A")
+        self.assertTrue(confused["mode_confused"])
+        self.assertFalse(confused["exact"])
+        self.assertIsNone(calibrate_module.score_key(None, "8A")["distance"])
+
+    def test_score_bpm(self):
+        self.assertEqual(calibrate_module.score_bpm(124.2, 124.0)["kind"], "genau")
+        self.assertEqual(calibrate_module.score_bpm(126.0, 124.0)["kind"], "nah")
+        self.assertEqual(calibrate_module.score_bpm(62.0, 124.0)["kind"], "oktav")
+        self.assertEqual(calibrate_module.score_bpm(140.0, 124.0)["kind"], "daneben")
+        self.assertEqual(calibrate_module.score_bpm(None, 124.0)["kind"], "unbekannt")
+
+    def test_run_calibration_end_to_end(self):
+        with tempfile.TemporaryDirectory() as directory:
+            audio = Path(directory) / "audio"
+            audio.mkdir()
+            synthesize(audio / "Alpha - C Dur.wav", [[60, 64, 67]], 124.0, seconds=16.0)
+            synthesize(audio / "Beta - A Moll.wav", [[57, 60, 64]], 120.0, seconds=16.0)
+            reference = Path(directory) / "refs.csv"
+            reference.write_text(
+                "file,key,bpm\n"
+                "Alpha - C Dur.wav,C major,124\n"
+                "Beta - A Moll.wav,A minor,120\n"
+                "Gamma - Fehlt.wav,F major,128\n",
+                encoding="utf-8",
+            )
+            rows = calibrate_module.load_references(reference)
+            report = calibrate_module.run_calibration(rows, audio_dir=audio)
+            markdown = calibrate_module.render_markdown(report)
+            json_path = calibrate_module.write(
+                report, Path(directory) / "report.json", Path(directory) / "report.md"
+            )
+            self.assertTrue(json_path.exists())
+            self.assertTrue((Path(directory) / "report.md").exists())
+        self.assertEqual(report["references"], 3)
+        self.assertEqual(report["matched"], 2)
+        self.assertEqual(len(report["unmatched"]), 1)
+        self.assertIn(report["recommended_variant"], analyze_module.KEY_VARIANTS)
+        for variant in analyze_module.KEY_VARIANTS:
+            self.assertEqual(report["summary"][variant]["tracks"], 2)
+        self.assertIn("| Variante |", markdown)
+        self.assertIn("Gamma - Fehlt.wav", markdown)
+
+    def test_cli_calibrate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            audio = Path(directory) / "audio"
+            audio.mkdir()
+            synthesize(audio / "Alpha - C Dur.wav", [[60, 64, 67]], 124.0, seconds=12.0)
+            reference = Path(directory) / "refs.csv"
+            reference.write_text("file,key,bpm\nAlpha - C Dur.wav,C major,124\n", encoding="utf-8")
+            out = Path(directory) / "cal.json"
+            code = cli.main(
+                ["calibrate", "--reference", str(reference), "--audio-dir", str(audio),
+                 "--out", str(out), "--variants", "krumhansl,temperley"]
+            )
+            self.assertEqual(code, 0)
+            report = json.loads(out.read_text())
+        self.assertEqual(report["matched"], 1)
+        self.assertEqual(len(report["summary"]), 2)
+
+
+class TestBenchAndWeekly(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        try:
+            import soundfile  # noqa: F401
+            import numpy  # noqa: F401
+        except ImportError:
+            raise unittest.SkipTest("numpy/soundfile nicht installiert")
+
+    def bands_file(self, directory, name="ton.wav", bands=None):
+        target = Path(directory) / name
+        synthesize(target, [[57, 60, 64]], 124.0, seconds=12.0)
+        payload = waveform_module.analyze(
+            target, fps=10, bands=bands or waveform_module.DEFAULT_BANDS, include_db=False
+        )
+        path = Path(directory) / (Path(name).stem + ".bands.json")
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        return path
+
+    def test_bench_reports_costs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            coarse = self.bands_file(directory)
+            fine = self.bands_file(directory, "fein.wav", waveform_module.log_bands(250))
+            results = bench_module.bench({"coarse": coarse, "fine": fine})
+            markdown = bench_module.render_markdown(results)
+        self.assertEqual(results["tracks"]["coarse"]["bands"], 3)
+        self.assertEqual(results["tracks"]["fine"]["bands"], 250)
+        for data in results["tracks"].values():
+            self.assertGreater(data["sampling"]["mean_us"], 0.0)
+            self.assertLess(data["budget_60fps_percent"], 100.0)
+        self.assertIn("Rig-Check", markdown)
+
+    def test_weekly_end_to_end_and_idempotent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            audio = Path(directory) / "audio"
+            audio.mkdir()
+            synthesize(audio / "Alpha - C Dur.wav", [[60, 64, 67]], 124.0, seconds=14.0)
+            synthesize(audio / "Beta - A Moll.wav", [[57, 60, 64]], 120.0, seconds=14.0)
+            index_csv = Path(directory) / "index.csv"
+            index_csv.write_text(
+                "drive_id,filename,folder_path\n"
+                "id_alpha,Alpha - C Dur.wav,Musik\n"
+                "id_beta,Beta - A Moll.wav,Musik\n",
+                encoding="utf-8",
+            )
+            pool_path = Path(directory) / "pool.json"
+            pool_module.write_json(pool_module.build_pool_from_index(index_csv), pool_path)
+            out = Path(directory) / "out"
+            first = weekly_module.run_week(
+                pool_path, Path(directory) / "cache.jsonl", out, audio, duration_min=60
+            )
+            second = weekly_module.run_week(
+                pool_path, Path(directory) / "cache.jsonl", out, audio, duration_min=60
+            )
+            for name in ("delta.json", "enriched.csv", "pool.json", "setplan.md", "week.json", "week.md"):
+                self.assertTrue((out / name).exists(), name)
+        self.assertEqual(first["delta"]["measured_now"], 2)
+        self.assertEqual(second["delta"]["measured_now"], 0)
+        self.assertEqual(second["delta"]["skipped_cached"], 2)
+        self.assertEqual(first["pool"]["tracks"], 2)
+        self.assertEqual(weekly_module.exit_code(first), 0)
+        self.assertIn("Wochenlauf", weekly_module.render_summary(first))
+
+    def test_weekly_cli(self):
+        with tempfile.TemporaryDirectory() as directory:
+            audio = Path(directory) / "audio"
+            audio.mkdir()
+            synthesize(audio / "Alpha - C Dur.wav", [[60, 64, 67]], 124.0, seconds=12.0)
+            index_csv = Path(directory) / "index.csv"
+            index_csv.write_text(
+                "drive_id,filename,folder_path\nid_alpha,Alpha - C Dur.wav,Musik\n",
+                encoding="utf-8",
+            )
+            pool_path = Path(directory) / "pool.json"
+            pool_module.write_json(pool_module.build_pool_from_index(index_csv), pool_path)
+            code = cli.main(
+                ["weekly", "--pool", str(pool_path), "--cache", str(Path(directory) / "cache.jsonl"),
+                 "--audio-dir", str(audio), "--out-dir", str(Path(directory) / "out"), "--duration", "60"]
+            )
+        self.assertEqual(code, 0)
 
 
 class TestPlayerCore(unittest.TestCase):

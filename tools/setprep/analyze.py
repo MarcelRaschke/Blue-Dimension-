@@ -29,6 +29,19 @@ KRUMHANSL_MAJOR = (
 KRUMHANSL_MINOR = (
     6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17,
 )
+TEMPERLEY_MAJOR = (
+    5.0, 2.0, 3.5, 2.0, 4.5, 4.0, 2.0, 4.5, 2.0, 3.5, 1.5, 4.0,
+)
+TEMPERLEY_MINOR = (
+    5.0, 2.0, 3.5, 4.5, 2.0, 4.0, 2.0, 4.5, 3.5, 2.0, 1.5, 4.0,
+)
+KEY_VARIANTS = {
+    "krumhansl": ("full", KRUMHANSL_MAJOR, KRUMHANSL_MINOR),
+    "temperley": ("full", TEMPERLEY_MAJOR, TEMPERLEY_MINOR),
+    "krumhansl-bass": ("bass", KRUMHANSL_MAJOR, KRUMHANSL_MINOR),
+}
+DEFAULT_KEY_VARIANT = "krumhansl"
+BASS_CHROMA_RANGE = (40.0, 250.0)
 
 
 def _numpy() -> Any:
@@ -115,11 +128,14 @@ def _pearson(a: Any, b: Any) -> float:
     return float((a_centered * b_centered).sum() / denominator)
 
 
-def estimate_key(chroma: Any) -> Dict[str, Any]:
-    """Krumhansl-Kessler-Korrelation ueber 12 Rotationen und beide Tongeschlechter."""
+def estimate_key(chroma: Any, variant: str = DEFAULT_KEY_VARIANT) -> Dict[str, Any]:
+    """Profilkorrelation ueber 12 Rotationen und beide Tongeschlechter."""
+    if variant not in KEY_VARIANTS:
+        raise ValueError(f"unbekannte Key-Variante {variant!r}, erlaubt: {sorted(KEY_VARIANTS)}")
     numpy = _numpy()
-    major = numpy.asarray(KRUMHANSL_MAJOR)
-    minor = numpy.asarray(KRUMHANSL_MINOR)
+    _, major_profile, minor_profile = KEY_VARIANTS[variant]
+    major = numpy.asarray(major_profile)
+    minor = numpy.asarray(minor_profile)
     best: Optional[Tuple[float, int, str]] = None
     scores: List[Tuple[float, int, str]] = []
     for rotation in range(12):
@@ -139,6 +155,7 @@ def estimate_key(chroma: Any) -> Dict[str, Any]:
     confidence = max(0.0, min(1.0, (score - runner_up) * 4))
     return {
         "key": f"{tonic} {mode}",
+        "key_variant": variant,
         "key_camelot": camelot,
         "key_correlation": round(score, 4),
         "key_confidence": round(confidence, 3),
@@ -211,12 +228,23 @@ def estimate_bpm(envelope: Any, sr: int, hop: int = HOP, min_bpm: float = MIN_BP
     }
 
 
-def analyze_file(path: Path, min_bpm: float = MIN_BPM, max_bpm: float = MAX_BPM) -> Dict[str, Any]:
+def analyze_file(
+    path: Path,
+    min_bpm: float = MIN_BPM,
+    max_bpm: float = MAX_BPM,
+    key_variant: str = DEFAULT_KEY_VARIANT,
+) -> Dict[str, Any]:
     samples, sr = load_audio(path)
     magnitude, freqs = frames(samples, sr)
-    chroma = chromagram(magnitude, freqs)
+    source = KEY_VARIANTS[key_variant][0]
+    if source == "bass":
+        chroma = chromagram(magnitude, freqs, fmin=BASS_CHROMA_RANGE[0], fmax=BASS_CHROMA_RANGE[1])
+        full_chroma = chromagram(magnitude, freqs)
+    else:
+        chroma = chromagram(magnitude, freqs)
+        full_chroma = chroma
     envelope = onset_envelope(magnitude, sr)
-    key_result = estimate_key(chroma)
+    key_result = estimate_key(chroma, variant=key_variant)
     bpm_result = estimate_bpm(envelope, sr, min_bpm=min_bpm, max_bpm=max_bpm)
     return {
         "file": Path(path).name,
@@ -225,8 +253,10 @@ def analyze_file(path: Path, min_bpm: float = MIN_BPM, max_bpm: float = MAX_BPM)
         "analyzed_seconds": round(samples.size / sr, 2),
         **key_result,
         **bpm_result,
-        "chroma": [round(float(value), 4) for value in chroma],
-        "method": "heuristic: krumhansl-kessler chroma + comb-filter onsets",
+        "chroma": [round(float(value), 4) for value in full_chroma],
+        "method": (
+            f"heuristic: chroma profile {key_variant} + comb-filter onsets"
+        ),
     }
 
 
