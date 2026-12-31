@@ -11,12 +11,15 @@ from typing import Any, Dict, Optional, Sequence
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import analyze as analyze_module
+import bench as bench_module
+import calibrate as calibrate_module
 import delta as delta_module
 import measure as measure_module
 import plan as plan_module
 import pool as pool_module
 import trackids as trackids_module
 import waveform as waveform_module
+import weekly as weekly_module
 
 
 def _load_json(path: Path) -> Dict[str, Any]:
@@ -187,6 +190,66 @@ def command_waveform(args: argparse.Namespace) -> int:
     return 0
 
 
+def command_calibrate(args: argparse.Namespace) -> int:
+    references = calibrate_module.load_references(Path(args.reference))
+
+    def progress(entry: Dict[str, Any]) -> None:
+        reference = entry["reference"]
+        cells = ", ".join(
+            f"{name} {value['key_camelot']}" for name, value in entry["estimates"].items()
+        )
+        print(f"  {reference['file']}: Referenz {reference['key_camelot']} -> {cells}")
+
+    report = calibrate_module.run_calibration(
+        references,
+        audio_dir=Path(args.audio_dir) if args.audio_dir else None,
+        variants=tuple(args.variants.split(",")) if args.variants else tuple(analyze_module.KEY_VARIANTS),
+        min_bpm=args.min_bpm,
+        max_bpm=args.max_bpm,
+        progress=progress,
+    )
+    calibrate_module.write(report, Path(args.out), Path(args.out).with_suffix(".md"))
+    print(
+        f"Kalibrierung: {report['matched']}/{report['references']} Tracks, "
+        f"Empfehlung {report['recommended_variant']} -> {Path(args.out).with_suffix('.md')}"
+    )
+    for variant, data in report["summary"].items():
+        print(
+            f"  {variant}: Key exakt {data['key_exact']}/{data['tracks']} "
+            f"({data['key_exact_rate']:.0%}), kompatibel {data['key_compatible']}, "
+            f"BPM genau {data['bpm_exact']}, Oktavfehler {data['bpm_octave']}"
+        )
+    return 0
+
+
+def command_bench(args: argparse.Namespace) -> int:
+    paths: Dict[str, Path] = {}
+    for index, raw in enumerate(args.bands):
+        paths[f"track {index + 1}"] = Path(raw)
+    results = bench_module.bench(paths)
+    print(bench_module.render_markdown(results))
+    return 0
+
+
+def command_weekly(args: argparse.Namespace) -> int:
+    summary = weekly_module.run_week(
+        Path(args.pool),
+        Path(args.cache),
+        Path(args.out_dir),
+        Path(args.audio_dir),
+        index_path=Path(args.index) if args.index else None,
+        limit=args.limit,
+        fetch_batch=args.fetch_batch,
+        pattern=args.pattern,
+        duration_min=args.duration,
+        djs=args.djs,
+        block_min=args.block,
+        event=args.event,
+    )
+    print(weekly_module.render_summary(summary))
+    return weekly_module.exit_code(summary)
+
+
 def command_trackids(args: argparse.Namespace) -> int:
     plays = trackids_module.load_plays(Path(args.history), session=args.session)
     pool = _load_json(Path(args.pool)) if args.pool else None
@@ -303,6 +366,38 @@ def build_parser() -> argparse.ArgumentParser:
         help="Serien als ganze Zahlen 0..N speichern (z. B. 1000) - rund ein Drittel der Dateigröße",
     )
     waveform_parser.set_defaults(func=command_waveform)
+
+    calibrate_parser = subparsers.add_parser(
+        "calibrate", help="Key/BPM gegen Referenz-CSV prüfen und Key-Variante wählen"
+    )
+    calibrate_parser.add_argument("--reference", required=True, help="CSV mit file/artist/title/key/bpm")
+    calibrate_parser.add_argument("--audio-dir", default=None)
+    calibrate_parser.add_argument("--out", required=True, help="JSON-Ziel; .md daneben")
+    calibrate_parser.add_argument("--variants", default=None, help="Komma-Liste, Standard: alle")
+    calibrate_parser.add_argument("--min-bpm", type=float, default=analyze_module.MIN_BPM)
+    calibrate_parser.add_argument("--max-bpm", type=float, default=analyze_module.MAX_BPM)
+    calibrate_parser.set_defaults(func=command_calibrate)
+
+    bench_parser = subparsers.add_parser("bench", help="Per-Frame-Kosten des Band-Players messen")
+    bench_parser.add_argument("--bands", nargs="+", required=True, help="eine oder mehrere *.bands.json")
+    bench_parser.set_defaults(func=command_bench)
+
+    weekly_parser = subparsers.add_parser(
+        "weekly", help="Wochenroutine: Delta messen, Pool und Set-Plan neu bauen"
+    )
+    weekly_parser.add_argument("--pool", required=True)
+    weekly_parser.add_argument("--cache", required=True)
+    weekly_parser.add_argument("--audio-dir", required=True)
+    weekly_parser.add_argument("--out-dir", required=True)
+    weekly_parser.add_argument("--index", default=None, help="optional: fehlendes Audio nachladen")
+    weekly_parser.add_argument("--fetch-batch", type=int, default=None)
+    weekly_parser.add_argument("--pattern", default=None)
+    weekly_parser.add_argument("--limit", type=int, default=None, help="max. neue Messungen")
+    weekly_parser.add_argument("--duration", type=int, default=360)
+    weekly_parser.add_argument("--djs", nargs="+", default=None)
+    weekly_parser.add_argument("--block", type=int, default=90)
+    weekly_parser.add_argument("--event", default=None)
+    weekly_parser.set_defaults(func=command_weekly)
 
     trackids_parser = subparsers.add_parser("trackids", help="Rekordbox-History gegen Pool/Plan auswerten")
     trackids_parser.add_argument("--history", required=True)

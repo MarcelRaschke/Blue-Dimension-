@@ -192,6 +192,90 @@ python3 tools/setprep/cli.py delta \
 Empfehlung fuer die woechentliche Routine: `--index` + `--fetch-batch 20` + `--limit 20` einmal pro Woche,
 danach `pool --csv` und `plan` neu bauen.
 
+## Kalibrierung gegen Referenzwerte
+
+Die Heuristik ist unkalibriert, bis echte Referenzen vorliegen. Dafür gibt es `calibrate`:
+
+```bash
+python3 tools/setprep/cli.py calibrate \
+  --reference docs/set-prep/referenzen.csv --audio-dir ~/pool-audio \
+  --out build/setprep/kalibrierung.json
+```
+
+**Referenz-CSV** (Vorlage: `docs/set-prep/referenzen-template.csv`): Spalten `file` *oder*
+`artist`+`title`, dazu `key` und `bpm`. Aliase werden erkannt (`Datei`/`filename`, `Tonart`/`key`,
+`Tempo`/`bpm`), Trennzeichen `,` `;` oder Tab, Komma-Dezimal `120,5` ist erlaubt. Werte dürfen
+Camelot (`8A`), Notennamen (`A minor`, `Am`) oder Beatport-Schreibweise sein.
+
+**Was gemessen wird:** pro Key-Variante exakte Treffer, harmonisch kompatible Treffer (±1 Camelot),
+Dur/Moll-Verwechslungen; für BPM „genau" (≤0,5), „nah" (≤2), **Oktavfehler** (Faktor 2) und „daneben".
+Die Variante mit den meisten exakten Key-Treffern wird empfohlen.
+
+**Varianten** (`--variants krumhansl,temperley,krumhansl-bass`):
+
+| Variante | Chroma-Quelle | Profil |
+|---|---|---|
+| `krumhansl` (Standard) | 55–2000 Hz | Krumhansl-Kessler |
+| `temperley` | 55–2000 Hz | Temperley |
+| `krumhansl-bass` | 40–250 Hz (Bass führend) | Krumhansl-Kessler |
+
+**Stand der Evidenz:** Auf drei synthetischen Testakkorden (C-Dur, A-Moll, F-Dur) traf `temperley`
+3/3, `krumhansl` 2/3 (F-Dur wurde als A-Moll verwechselt — die typische Terzverwandtschaft bei
+reinen Dreiklängen). Das ist ein Funktionsnachweis, **keine** Kalibrierung: für eine belastbare
+Entscheidung mindestens 20 echte Tracks mit Referenz-Key/BPM füllen. Danach den Gewinner in
+`analyze.DEFAULT_KEY_VARIANT` festlegen (oder `delta --key-variant` nutzen).
+
+## Rig-Generalprobe (ohne Rig)
+
+```bash
+python3 tools/setprep/cli.py bench --bands build/bands/*.bands.json
+```
+
+Misst die Per-Frame-Kosten, die der TD-Wrapper pro Frame verursacht: Sampling (`player_core.levels`)
+und Schreiben in einen CHOP-Stub. Gemessen mit der echten Datei („Mi Casa"):
+
+| Variante | Bänder | Sampling Ø | Schreiben Ø | Summe | Anteil 60-fps-Budget |
+|---|---|---|---|---|---|
+| 3 Bänder | 3 | 2,6 µs | 0,3 µs | 2,9 µs | 0,02 % |
+| 250 Bänder roh | 250 | 103,4 µs | 4,5 µs | 107,8 µs | 0,65 % |
+| 250 Bänder quantisiert | 250 | 102,6 µs | 4,4 µs | 107,1 µs | 0,64 % |
+
+Die Python-Seite ist damit **kein** Engpass — 0,65 % des 16,7-ms-Budgets bei 60 fps. Was offen bleibt
+und nur am Rig messbar ist:
+
+- CHOP-Performance mit 252 Kanälen (Anlegen, Pufferung, Downstream-TOX)
+- `chop.appendChan` beim Laden: passiert einmal pro Track, nicht pro Frame — im Rig gegenprüfen
+- Signal-Routing/Uniform-Binding in `particle_system.tox` und `volumetric_renderer.tox`
+- Verhalten bei Track-Wechsel im laufenden Betrieb (Kanäle bleiben beim Wechsel von 250 auf 3 zurück)
+
+## Wochenroutine
+
+Ein Befehl für den wöchentlichen Lauf (Delta messen → Pool neu bauen → Set-Plan):
+
+```bash
+python3 tools/setprep/cli.py weekly \
+  --pool build/setprep/pool.json --cache build/setprep/measurements.jsonl \
+  --audio-dir ~/pool-audio --out-dir build/setprep/weekly \
+  --index Musik.csv --fetch-batch 20 --limit 20 \
+  --duration 360 --djs "Jesse Jay" "B2B Guest" --block 90
+```
+
+Ergebnisse in `--out-dir`: `delta.json`, `enriched.csv`, `pool.json`, `setplan.json/.md`,
+`week.json` und `week.md` (Kurzbericht). Exit-Code 1 bei Mess- oder Download-Fehlern, damit cron
+Alarm auslösen kann.
+
+Cron (Montag 09:00, Ausgabe ins Log):
+
+```cron
+0 9 * * 1 cd /pfad/zu/Blue-Dimension- && python3 tools/setprep/cli.py weekly \
+  --pool build/setprep/pool.json --cache build/setprep/measurements.jsonl \
+  --audio-dir ~/pool-audio --out-dir build/setprep/weekly \
+  --index Musik.csv --fetch-batch 20 --limit 20 >> ~/setprep-weekly.log 2>&1
+```
+
+Nachweis der Idempotenz (synthetischer Lauf, 3 Tracks): Lauf 1 = 3 neu gemessen, Lauf 2 = 0 neu /
+3 aus Cache, Plan in beiden Läufen 3 Slots — der zweite Lauf ändert nur den Zeitstempel.
+
 ## Schritt 2: Set-Plan
 
 ```bash
