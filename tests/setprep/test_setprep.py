@@ -757,6 +757,135 @@ class TestWaveform(unittest.TestCase):
                 waveform_module.analyze(target, fps=0)
 
 
+def write_noise_wav(path: Path, seconds: float = 3.0, rate: int = 44100, seed: int = 7) -> None:
+    """Breitbandrauschen als PCM-WAV - damit muessen alle FFT-Baender Energie zeigen."""
+    import wave
+
+    import numpy as np
+
+    generator = np.random.default_rng(seed)
+    samples = (generator.standard_normal(int(rate * seconds)) * 3000).astype("<i2")
+    with wave.open(str(path), "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(rate)
+        handle.writeframes(samples.tobytes())
+
+
+class TestFineBands(unittest.TestCase):
+    @unittest.skipIf(numpy is None, "numpy nicht installiert")
+    def test_log_bands_250(self):
+        bands = waveform_module.log_bands(250)
+        self.assertEqual(len(bands), 250)
+        self.assertEqual(bands[0][0], "b000")
+        self.assertEqual(bands[-1][0], "b249")
+        self.assertAlmostEqual(bands[0][1], 30.0, places=2)
+        self.assertAlmostEqual(bands[-1][2], 18000.0, delta=1.0)
+        for index in range(1, 250):
+            self.assertAlmostEqual(bands[index][1], bands[index - 1][2], places=2)
+            self.assertGreater(bands[index][2], bands[index][1])
+
+    @unittest.skipIf(numpy is None, "numpy nicht installiert")
+    def test_log_bands_validation(self):
+        with self.assertRaises(ValueError):
+            waveform_module.log_bands(0)
+        with self.assertRaises(ValueError):
+            waveform_module.log_bands(10, fmin=200.0, fmax=100.0)
+
+    @unittest.skipIf(numpy is None, "numpy nicht installiert")
+    def test_default_fps_switches_for_fine_bands(self):
+        self.assertEqual(waveform_module.default_fps(3), waveform_module.DEFAULT_FPS)
+        self.assertEqual(waveform_module.default_fps(250), waveform_module.FINE_BANDS_FPS)
+
+    @unittest.skipIf(numpy is None, "numpy nicht installiert")
+    def test_analyze_250_bands_without_empty_series(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "breitband.wav"
+            write_noise_wav(target)
+            payload = waveform_module.analyze(
+                target,
+                fps=10,
+                bands=waveform_module.log_bands(250),
+                include_db=False,
+                db_floor=-80.0,
+            )
+        self.assertEqual(len(payload["analysis"]["band_edges"]), 250)
+        self.assertEqual(len(payload["bands"]), 250)
+        self.assertNotIn("db", payload)
+        frames = payload["frames"]
+        for name, series in payload["bands"].items():
+            self.assertEqual(len(series), frames, f"Band {name} unvollständig")
+            self.assertGreater(max(series), 0.0, f"Band {name} dauerhaft leer")
+
+    @unittest.skipIf(numpy is None, "numpy nicht installiert")
+    def test_low_band_reacts_to_bass_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bass = Path(directory) / "bass.wav"
+            treble = Path(directory) / "treble.wav"
+            write_wav(bass, [(45.0, 1.0)])
+            write_wav(treble, [(6000.0, 1.0)])
+            bands = waveform_module.log_bands(250)
+            low = waveform_module.analyze(bass, fps=10, bands=bands, include_db=False, db_floor=-80.0)
+            high = waveform_module.analyze(treble, fps=10, bands=bands, include_db=False, db_floor=-80.0)
+        low_series = [max(low["bands"][name]) for name, _, _ in bands]
+        high_series = [max(high["bands"][name]) for name, _, _ in bands]
+        self.assertEqual(max(range(250), key=lambda i: low_series[i]) < 40, True)
+        self.assertGreater(max(range(250), key=lambda i: high_series[i]), 200)
+
+    @unittest.skipIf(numpy is None, "numpy nicht installiert")
+    def test_player_and_channels_with_250_bands(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "fein.wav"
+            write_wav(target, [(60.0, 0.8), (1500.0, 0.6)])
+            payload = waveform_module.analyze(
+                target, fps=10, bands=waveform_module.log_bands(250), include_db=False
+            )
+            path = Path(directory) / "fein.bands.json"
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            loaded = player_core.load_bands(path)
+            frame = player_core.sample_frame(loaded, 3)
+            names = player_core.band_names(loaded)
+        self.assertEqual(len(names), 250)
+        self.assertEqual(len(player_core.channels(loaded)), 251)
+        self.assertEqual(len(frame), 251)
+        self.assertIn("rms", frame)
+        self.assertTrue(all(0.0 <= frame[name] <= 1.0 for name in names))
+        self.assertIn(player_core.ducking(loaded, 0.2), (0.0, 1.0))
+
+    @unittest.skipIf(numpy is None, "numpy nicht installiert")
+    def test_three_band_payload_keeps_classic_channels(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "klassisch.wav"
+            write_wav(target, [(200.0, 0.7)])
+            payload = waveform_module.analyze(target, fps=10)
+        self.assertEqual(player_core.band_names(payload), ("low", "mid", "high"))
+        self.assertEqual(player_core.channels(payload), ("low", "mid", "high", "rms"))
+
+    @unittest.skipIf(numpy is None, "numpy nicht installiert")
+    def test_cli_waveform_with_250_bands(self):
+        with tempfile.TemporaryDirectory() as directory:
+            wav_dir = Path(directory) / "audio"
+            out_dir = Path(directory) / "bands"
+            wav_dir.mkdir()
+            write_wav(wav_dir / "Fine Track.wav", [(50.0, 0.9), (3000.0, 0.5)])
+            code = cli.main(
+                [
+                    "waveform",
+                    "--wav-dir", str(wav_dir),
+                    "--out-dir", str(out_dir),
+                    "--bands", "250",
+                    "--no-db",
+                    "--fps", "10",
+                ]
+            )
+            self.assertEqual(code, 0)
+            index = json.loads((out_dir / "index.json").read_text())
+            self.assertEqual(len(index["band_edges"]), 250)
+            payload = json.loads((out_dir / index["entries"][0]["bands_file"]).read_text())
+        self.assertEqual(len(payload["bands"]), 250)
+        self.assertNotIn("db", payload)
+
+
 class TestPlayerCore(unittest.TestCase):
     def payload(self):
         return {

@@ -158,16 +158,27 @@ def command_measure(args: argparse.Namespace) -> int:
 
 def command_waveform(args: argparse.Namespace) -> int:
     pool = _load_json(Path(args.pool)) if args.pool else None
+    if args.bands:
+        bands = waveform_module.log_bands(
+            args.bands, fmin=args.band_fmin, fmax=args.band_fmax
+        )
+    else:
+        bands = waveform_module.DEFAULT_BANDS
+    fps = args.fps if args.fps is not None else waveform_module.default_fps(len(bands))
+    include_db = not args.no_db
     index = waveform_module.export_directory(
         Path(args.wav_dir),
         Path(args.out_dir),
         pool=pool,
-        fps=args.fps,
+        fps=fps,
         pattern=args.pattern,
         db_floor=args.db_floor,
+        bands=bands,
+        include_db=include_db,
     )
     print(
-        f"Waveform: {index['count']} Track(s) exportiert, "
+        f"Waveform: {index['count']} Track(s) exportiert, {len(bands)} Bänder "
+        f"@ {fps} fps, db={'ja' if include_db else 'nein'}, "
         f"{len(index['failures'])} Fehler -> {Path(args.out_dir) / 'index.json'}"
     )
     for failure in index["failures"]:
@@ -262,13 +273,23 @@ def build_parser() -> argparse.ArgumentParser:
     measure_parser.add_argument("--limit", type=int, default=None)
     measure_parser.set_defaults(func=command_measure)
 
-    waveform_parser = subparsers.add_parser("waveform", help="3-Band-Envelopes als JSON exportieren")
+    waveform_parser = subparsers.add_parser("waveform", help="Band-Envelopes als JSON exportieren")
     waveform_parser.add_argument("--wav-dir", required=True)
     waveform_parser.add_argument("--out-dir", required=True)
     waveform_parser.add_argument("--pool", default=None)
-    waveform_parser.add_argument("--fps", type=int, default=waveform_module.DEFAULT_FPS)
+    waveform_parser.add_argument(
+        "--fps", type=int, default=None, help="Standard: 30, ab 33 Bändern 20"
+    )
     waveform_parser.add_argument("--pattern", default="*.wav")
     waveform_parser.add_argument("--db-floor", type=float, default=waveform_module.DEFAULT_DB_FLOOR)
+    waveform_parser.add_argument(
+        "--bands", type=int, default=None, help="Anzahl log-verteilter Bänder, z. B. 250"
+    )
+    waveform_parser.add_argument("--band-fmin", type=float, default=30.0)
+    waveform_parser.add_argument("--band-fmax", type=float, default=18000.0)
+    waveform_parser.add_argument(
+        "--no-db", action="store_true", help="dB-Block weglassen (halbiert die Dateigröße)"
+    )
     waveform_parser.set_defaults(func=command_waveform)
 
     trackids_parser = subparsers.add_parser("trackids", help="Rekordbox-History gegen Pool/Plan auswerten")

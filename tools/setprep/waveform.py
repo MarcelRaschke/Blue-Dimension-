@@ -18,6 +18,8 @@ DEFAULT_BANDS: Tuple[Tuple[str, float, float], ...] = (
     ("high", 2000.0, 16000.0),
 )
 DEFAULT_FPS = 30
+FINE_BANDS_FPS = 20
+FINE_BANDS_THRESHOLD = 32
 DEFAULT_N_FFT = 2048
 DEFAULT_DB_FLOOR = -60.0
 DEFAULT_DB_CEILING = 0.0
@@ -71,11 +73,65 @@ def read_wav(path: Path) -> Tuple[Any, int, int]:
     return samples, rate, channels
 
 
+def default_fps(band_count: int) -> int:
+    """Feine Baender (z. B. 250) laufen mit weniger Frames, sonst waechst das JSON unnoetig."""
+    return FINE_BANDS_FPS if band_count > FINE_BANDS_THRESHOLD else DEFAULT_FPS
+
+
+def log_bands(
+    count: int,
+    fmin: float = 30.0,
+    fmax: float = 18000.0,
+    prefix: str = "b",
+) -> Tuple[Tuple[str, float, float], ...]:
+    """Log-verteilte Frequenzbaender, z. B. 250 Baender von 30 Hz bis 18 kHz."""
+    if count < 1:
+        raise ValueError("count muss mindestens 1 sein")
+    if not 0 < fmin < fmax:
+        raise ValueError("fmin muss kleiner als fmax und groesser 0 sein")
+    ratio = (fmax / fmin) ** (1.0 / count)
+    width = max(3, len(str(count - 1)))
+    edges: List[Tuple[str, float, float]] = []
+    low = fmin
+    for index in range(count):
+        high = fmin * (ratio ** (index + 1))
+        edges.append((f"{prefix}{index:0{width}d}", round(low, 3), round(high, 3)))
+        low = high
+    return tuple(edges)
+
+
 def _band_bins(freqs: Any, edges: Iterable[Tuple[str, float, float]], numpy: Any) -> List[Any]:
     masks = []
     for _, low, high in edges:
         masks.append((freqs >= low) & (freqs < high))
     return [numpy.asarray(mask) for mask in masks]
+
+
+def _band_weights(freqs: Any, edges: Sequence[Tuple[str, float, float]], numpy: Any) -> Any:
+    """Matrix (Bins x Baender); schmale Baender ohne eigenen Bin bekommen Teilgewichte.
+
+    Ohne diesen Fallback waeren bei 250 log-Baendern alle Baender unterhalb der
+    FFT-Binbreite (bei 2048 @ 44,1 kHz ca. 21 Hz) dauerhaft leer.
+    """
+    weights = numpy.zeros((freqs.size, len(edges)), dtype=numpy.float64)
+    for index, (_, low, high) in enumerate(edges):
+        inside = numpy.nonzero((freqs >= low) & (freqs < high))[0]
+        if inside.size:
+            weights[inside, index] = 1.0
+            continue
+        if freqs.size < 2:
+            continue
+        position = int(numpy.searchsorted(freqs, max(low, float(freqs[0]))))
+        lower = min(max(position - 1, 0), freqs.size - 1)
+        upper = min(lower + 1, freqs.size - 1)
+        span = float(freqs[upper] - freqs[lower]) or 1.0
+        blend = (min(max(low, freqs[lower]), freqs[upper]) - float(freqs[lower])) / span
+        weights[lower, index] = 1.0 - blend
+        weights[upper, index] = blend
+    empty = ~weights.any(axis=0)
+    if bool(empty.any()):
+        weights[0, empty] = 1.0
+    return weights
 
 
 def _normalize(db_values: Any, db_floor: float, db_ceiling: float, numpy: Any) -> Any:
@@ -90,6 +146,7 @@ def analyze(
     n_fft: int = DEFAULT_N_FFT,
     db_floor: float = DEFAULT_DB_FLOOR,
     db_ceiling: float = DEFAULT_DB_CEILING,
+    include_db: bool = True,
 ) -> Dict[str, Any]:
     """Berechnet Band-Envelopes (0..1) je Frame sowie Gesamt-RMS."""
     if fps <= 0:
@@ -104,7 +161,7 @@ def analyze(
     hop = max(1, int(round(rate / fps)))
     window = numpy.hanning(n_fft).astype(numpy.float32)
     freqs = numpy.fft.rfftfreq(n_fft, 1.0 / rate)
-    masks = _band_bins(freqs, bands, numpy)
+    weights = _band_weights(freqs, bands, numpy)
 
     if samples.size < n_fft:
         samples = numpy.pad(samples, (0, n_fft - samples.size))
@@ -121,8 +178,7 @@ def analyze(
         chunk = samples[indices] * window
         power = numpy.abs(numpy.fft.rfft(chunk, axis=1)) ** 2
         overall[start:stop] = power.sum(axis=1)
-        for band_index, mask in enumerate(masks):
-            energies[band_index, start:stop] = power[:, mask].sum(axis=1)
+        energies[:, start:stop] = (power @ weights).T
 
     scale = float(n_fft) ** 2
     with numpy.errstate(divide="ignore"):
@@ -158,11 +214,12 @@ def analyze(
             for index, (name, _, _) in enumerate(bands)
         },
         "rms": [round(float(value), 4) for value in rms],
-        "db": {
+    }
+    if include_db:
+        payload["db"] = {
             name: [round(float(value), 2) for value in db[index]]
             for index, (name, _, _) in enumerate(bands)
-        },
-    }
+        }
     return payload
 
 
@@ -199,6 +256,8 @@ def export_directory(
     fps: int = DEFAULT_FPS,
     pattern: str = "*.wav",
     db_floor: float = DEFAULT_DB_FLOOR,
+    bands: Sequence[Tuple[str, float, float]] = DEFAULT_BANDS,
+    include_db: bool = True,
 ) -> Dict[str, Any]:
     """Analysiert alle WAVs eines Ordners und schreibt JSON plus Index-Manifest."""
     files = sorted(Path(wav_dir).glob(pattern))
@@ -207,14 +266,14 @@ def export_directory(
         "generated_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
         "fps": fps,
         "band_edges": [
-            {"name": name, "low_hz": low, "high_hz": high} for name, low, high in DEFAULT_BANDS
+            {"name": name, "low_hz": low, "high_hz": high} for name, low, high in bands
         ],
         "entries": [],
     }
     failures: List[Dict[str, str]] = []
     for path in files:
         try:
-            payload = analyze(path, fps=fps, db_floor=db_floor)
+            payload = analyze(path, fps=fps, db_floor=db_floor, bands=bands, include_db=include_db)
         except (ValueError, RuntimeError) as error:
             failures.append({"file": path.name, "error": str(error)})
             continue

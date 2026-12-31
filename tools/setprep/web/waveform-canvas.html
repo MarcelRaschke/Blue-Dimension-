@@ -112,7 +112,7 @@
         <span class="time" id="stats"></span>
       </div>
       <canvas id="wave"></canvas>
-      <div class="legend">
+      <div class="legend" id="legend">
         <span><i style="background:var(--low)"></i>Low</span>
         <span><i style="background:var(--mid)"></i>Mid</span>
         <span><i style="background:var(--high)"></i>High</span>
@@ -130,11 +130,8 @@
 </main>
 
 <script>
-const LANES = [
-  { key: "low", color: "#22d3ee" },
-  { key: "mid", color: "#a78bfa" },
-  { key: "high", color: "#f472b6" },
-];
+const PALETTE = ["#22d3ee", "#a78bfa", "#f472b6", "#facc15", "#4ade80", "#f97316", "#38bdf8", "#e879f9"];
+const MAX_LANES = 8;
 
 const state = {
   tracks: [],
@@ -166,10 +163,64 @@ function resize() {
   draw();
 }
 
-function drawGrid(ctx, w, h) {
+function lanesFor(track) {
+  return track.bands.map((band, index) => ({
+    key: band.key,
+    color: PALETTE[index % PALETTE.length],
+  }));
+}
+
+function heat(value) {
+  const stops = [
+    [0.0, [11, 16, 28]],
+    [0.25, [34, 211, 238]],
+    [0.55, [167, 139, 250]],
+    [0.8, [244, 114, 182]],
+    [1.0, [250, 204, 21]],
+  ];
+  const clamped = Math.max(0, Math.min(1, value));
+  for (let i = 1; i < stops.length; i += 1) {
+    const [pos, color] = stops[i];
+    const [prevPos, prevColor] = stops[i - 1];
+    if (clamped <= pos) {
+      const t = (clamped - prevPos) / (pos - prevPos || 1);
+      return color.map((channel, index) => Math.round(prevColor[index] + (channel - prevColor[index]) * t));
+    }
+  }
+  return stops[stops.length - 1][1];
+}
+
+function spectrogram(track) {
+  if (track.spectro) return track.spectro;
+  const rows = track.bands.length;
+  const cols = Math.min(1600, Math.max(1, track.frames));
+  const canvas = document.createElement("canvas");
+  canvas.width = cols;
+  canvas.height = rows;
+  const context = canvas.getContext("2d");
+  const image = context.createImageData(cols, rows);
+  const step = track.frames / cols;
+  for (let x = 0; x < cols; x += 1) {
+    const frame = Math.min(track.frames - 1, Math.floor(x * step));
+    for (let y = 0; y < rows; y += 1) {
+      const band = track.bands[rows - 1 - y];
+      const value = Math.max(0, Math.min(1, (band.values && band.values[frame]) || 0));
+      const [r, g, b] = heat(value);
+      const offset = (y * cols + x) * 4;
+      image.data[offset] = r;
+      image.data[offset + 1] = g;
+      image.data[offset + 2] = b;
+      image.data[offset + 3] = 255;
+    }
+  }
+  context.putImageData(image, 0, 0);
+  track.spectro = canvas;
+  return canvas;
+}
+
+function drawGrid(ctx, w, h, lanes = 3) {
   ctx.strokeStyle = "rgba(31,42,61,0.9)";
   ctx.lineWidth = 1;
-  const lanes = LANES.length;
   for (let i = 0; i <= lanes; i += 1) {
     const y = (h / lanes) * i;
     ctx.beginPath();
@@ -235,9 +286,10 @@ function draw() {
   background.addColorStop(1, "#0a0d14");
   ctx.fillStyle = background;
   ctx.fillRect(0, 0, w, h);
-  drawGrid(ctx, w, h);
-
   const track = state.current;
+  const lanes = track ? lanesFor(track) : [];
+  drawGrid(ctx, w, h, Math.max(1, Math.min(lanes.length || 3, MAX_LANES)));
+
   if (!track) {
     ctx.fillStyle = "#7b8aa3";
     ctx.font = `${13 * state.dpr}px ui-monospace, monospace`;
@@ -245,9 +297,15 @@ function draw() {
     return;
   }
 
-  LANES.forEach((lane, index) => {
-    drawLane(ctx, track.bands[lane.key], lane.color, index, LANES.length, w, h);
-  });
+  if (lanes.length <= MAX_LANES) {
+    lanes.forEach((lane, index) => {
+      drawLane(ctx, track.bands[index].values, lane.color, index, lanes.length, w, h);
+    });
+  } else {
+    const image = spectrogram(track);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(image, 0, 0, w, h);
+  }
 
   const x = Math.round((state.playhead / track.duration) * w);
   ctx.strokeStyle = "#4ade80";
@@ -265,17 +323,38 @@ function normalise(payload) {
     throw new Error("Schema ist nicht djjj.bands.v1");
   }
   const fps = Number(payload.analysis && payload.analysis.fps) || 30;
+  const edges = (payload.analysis && payload.analysis.band_edges) || [];
+  const names = edges.length ? edges.map((edge) => edge.name) : Object.keys(payload.bands || {});
+  const bands = names.map((name, index) => ({
+    key: name,
+    values: payload.bands[name] || [],
+    low_hz: edges[index] ? edges[index].low_hz : 0,
+    high_hz: edges[index] ? edges[index].high_hz : 0,
+  }));
   return {
     name: (payload.source && payload.source.file) || "unbenannt",
     fps,
     frames: payload.frames,
     duration: Number(payload.duration_s) || payload.frames / fps,
-    bands: {
-      low: payload.bands.low,
-      mid: payload.bands.mid,
-      high: payload.bands.high,
-    },
+    bands,
+    spectro: null,
   };
+}
+
+function renderLegend(track) {
+  const legend = el("legend");
+  if (!legend) return;
+  if (track.bands.length <= MAX_LANES) {
+    legend.innerHTML =
+      track.bands
+        .map((band, index) => `<span><i style="background:${PALETTE[index % PALETTE.length]}"></i>${band.key}</span>`)
+        .join("") + "<span>Klick in die Fläche = scrubben</span>";
+  } else {
+    legend.innerHTML =
+      `<span>Spektrogramm: ${track.bands.length} log-Bänder (${track.bands[0].low_hz.toFixed(0)} Hz – ${track.bands[track.bands.length - 1].high_hz.toFixed(0)} Hz)</span>` +
+      "<span>dunkel = leise · cyan = mittel · gelb = laut</span>" +
+      "<span>Klick in die Fläche = scrubben</span>";
+  }
 }
 
 function addTrack(track) {
@@ -289,10 +368,21 @@ function selectTrack(index) {
   state.playhead = 0;
   state.playing = false;
   el("play").textContent = "Play";
-  el("schema").textContent = `${state.current.name} · ${state.current.frames} Frames @ ${state.current.fps} fps`;
-  const mean = (values) => (values.reduce((sum, v) => sum + v, 0) / values.length);
-  el("stats").textContent =
-    `Ø Low ${mean(state.current.bands.low).toFixed(2)} · Mid ${mean(state.current.bands.mid).toFixed(2)} · High ${mean(state.current.bands.high).toFixed(2)}`;
+  const track = state.current;
+  el("schema").textContent = `${track.name} · ${track.frames} Frames @ ${track.fps} fps · ${track.bands.length} Bänder`;
+  const mean = (values) => (values.length ? values.reduce((sum, v) => sum + v, 0) / values.length : 0);
+  if (track.bands.length <= MAX_LANES) {
+    el("stats").textContent = track.bands
+      .map((band) => `${band.key} ${mean(band.values).toFixed(2)}`)
+      .join(" · ");
+  } else {
+    const averages = track.bands.map((band) => mean(band.values));
+    const overall = mean(averages);
+    const peak = track.bands[averages.indexOf(Math.max(...averages))];
+    el("stats").textContent =
+      `${track.bands.length} Bänder (log) · Ø ${overall.toFixed(2)} · Peak ${peak.low_hz.toFixed(0)}–${peak.high_hz.toFixed(0)} Hz`;
+  }
+  renderLegend(track);
   el("files").querySelectorAll("button").forEach((button, i) => {
     button.classList.toggle("active", i === index);
   });

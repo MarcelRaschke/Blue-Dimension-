@@ -1,4 +1,4 @@
-# Set-Pipeline: B2B-Set, TrackIDs, 3-Band-Waveform
+# Set-Pipeline: B2B-Set, TrackIDs, Band-Waveform (3 oder 250 Bänder)
 
 **Status:** Produktionsreif (Tooling + Tests) | **Version:** 1.0 | **Modul:** `tools/setprep/`
 
@@ -12,7 +12,7 @@ wertet nach der Sendung die TrackIDs aus und liefert die 3-Band-Wellenform für 
 | Track-Pool aus Beatport-/Rekordbox-CSV normalisieren | `cli.py pool` |
 | Phasen-Dramaturgie, 70/30-Regel, Key/BPM-Prüfung | `cli.py plan` |
 | TrackIDs nach der Sendung aus Rekordbox-History | `cli.py trackids` |
-| 3-Band-Envelopes (Low/Mid/High) für TouchDesigner | `cli.py waveform` |
+| Band-Envelopes (3 Bänder oder 250 log-Bänder) für TouchDesigner | `cli.py waveform --bands N` |
 | Key/BPM **messen** (statt aus der Liste übernehmen) | Phase 4A AI-Track-Analyse, `phase-4-tox/osc_bridge.py` |
 
 Die Pipeline erfindet keine Tracks und misst kein Key/BPM. Sie übernimmt die Metadaten der Liste,
@@ -229,7 +229,7 @@ Erzeugt `setplan.json` (`djjj.setplan.v1`) und `setplan.md`.
 B2B-Zuordnung: Blöcke à `--block` Minuten alternierend über `--djs`; dramaturgisch läuft die
 BPM-/Phasen-Kurve durchgehend weiter, statt pro DJ neu zu starten.
 
-## Schritt 3: 3-Band-Waveform für TouchDesigner
+## Schritt 3: Waveform-Envelopes für TouchDesigner
 
 ```bash
 python3 tools/setprep/cli.py waveform \
@@ -258,11 +258,42 @@ Messwerte auf dem Referenzlauf (6-Minuten-Track, 44.1 kHz stereo, 30 fps):
 Die Envelopes sind damit offline, sample-genau und ohne Audio-Roundtrip in der Show abspielbar –
 kein FFT-Jitter, keine Latenzabhängigkeit während des Sets.
 
+### 250 Bänder (feines Spektrogramm)
+
+```bash
+python3 tools/setprep/cli.py waveform \
+  --wav-dir ~/pool-wav --out-dir ~/djjj/bands-250 \
+  --bands 250 --no-db
+```
+
+- `--bands N` erzeugt **N log-verteilte Bänder** (Standard 30 Hz – 18 kHz), Namen `b000 … b249`;
+  `--band-fmin/--band-fmax` verschieben den Bereich, `--no-db` lässt den dB-Block weg.
+- **Kein leeres Band:** Bänder schmaler als die FFT-Binbreite (bei `n_fft=2048` ca. 21 Hz) bekommen
+  Teilgewichte auf die zwei Nachbarbins (Gewichtsmatrix statt Masken-Summe) — sonst wären alle
+  Bänder unterhalb von ~100 Hz dauerhaft 0.
+- **Automatische Frame-Rate:** ab 33 Bändern 20 fps statt 30 (`--fps` übersteuert), weil feine Bänder
+  sonst unnötig groß werden.
+- `analysis.band_edges` beschreibt jedes Band mit `name`, `low_hz`, `high_hz`; alle Verbraucher lesen
+  die Bandnamen daraus, nicht aus einer festen Liste.
+
+Messwerte am echten Track (UNER, Coyu & Edu Imbernon – „Mi Casa", 405 s, 44.1 kHz stereo):
+
+| Variante | Frames | JSON-Größe | Rechenzeit |
+|---|---|---|---|
+| 3 Bänder @ 30 fps, mit dB | 12 161 | 568 KB | 1,2 s |
+| **250 Bänder @ 20 fps, ohne dB** | 8 107 | **11 MB** | 3,2 s |
+| 250 Bänder @ 10 fps, ohne dB | 4 053 | 5,3 MB | 1,6 s |
+
+Plausibilität: höchste mittlere Bandenergie bei **59–72 Hz** (Kick/Bass), 16–18 kHz bei 0,002–0,006 —
+also physikalisch stimmig. Größenordnung fürs Set: 60 Tracks à 11 MB ≈ 660 MB; mit `--fps 10` halbiert.
+
 ### TouchDesigner
 
 1. Text DAT anlegen, Inhalt aus `tools/setprep/touchdesigner/band_player_dat.py` einfügen.
 2. `SETPREP_PATH` im DAT auf den Pfad `…/tools/setprep` setzen (gleiche Maschine wie der Export).
-3. CHOP `chop_bands` anlegen; der DAT erzeugt `ch_low`, `ch_mid`, `ch_high`, `ch_rms`, `ch_bands_playhead`.
+3. CHOP `chop_bands` anlegen; der DAT erzeugt die Kanäle **aus den Bandnamen der Datei**:
+   3-Band-Datei → `ch_low`, `ch_mid`, `ch_high`, `ch_rms`, `ch_playhead`;
+   250-Band-Datei → `ch_b000 … ch_b249`, `ch_rms`, `ch_playhead` (252 Kanäle).
 4. Execute DAT: `onFrameStart` → `op('band_player').module.BandPlayer(me.parent()).onFrameStart(frame)`.
 5. Optional OSC: `/djjj/bands/load s`, `/djjj/bands/play f`, `/djjj/bands/stop`, `/djjj/bands/seek f`
    (Adressschema analog zu `/djjj/ai/*` in `phase-4-tox/osc_bridge.py`).
@@ -271,7 +302,8 @@ Die Kanalnamen folgen dem bestehenden `ch_ai_*`-Schema, damit `particle_system.t
 `volumetric_renderer.tox` die Bänder ohne Umbau als Uniforms konsumieren können
 (siehe `DJJJ-TOX-Prototype-Build-Guide.md`).
 
-**Status:** `player_core` (Laden, Interpolation, Clamping, Ducking-Trigger) ist unit-getestet;
+**Status:** `player_core` (Laden, Interpolation, Clamping, Ducking-Trigger, beliebig viele Bänder)
+ist unit-getestet;
 der TD-Wrapper ist syntaxgeprüft, aber noch nicht auf dem Show-Rig verifiziert – erster Lauf
 gehört in die Generalprobe, nicht in die Sendung.
 
